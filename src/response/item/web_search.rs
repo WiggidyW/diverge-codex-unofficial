@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 /// A web search — Codex's own, never one of the caller's tools:
 /// started when kicked off, completed when the results are returned
 /// to the agent.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct WebSearch {
     /// The Responses API's id for the search call.
     pub id: String,
@@ -13,6 +13,10 @@ pub struct WebSearch {
     pub query: String,
     /// What the search did.
     pub action: WebSearchAction,
+    /// The structured results the search returned, when Codex has
+    /// them: each as Codex gave it. Since Codex 0.173.0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub results: Option<Vec<serde_json::Value>>,
 }
 
 /// What a web search did: the Responses API's own action, tagged

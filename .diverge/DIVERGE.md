@@ -86,8 +86,13 @@
     ],
     "$defs": {
       "Effort": {
-        "description": "How much effort the model spends before answering: Codex's\n`model_reasoning_effort`, its five rungs as Codex spells them.\nThere is no `max`: `xhigh` is the top, and a model that has fewer\nrungs takes the nearest it has.",
+        "description": "How much effort the model spends before answering: Codex's\n`model_reasoning_effort`, its named rungs as Codex 0.173.0 spells\nthem. A model takes the rungs it has: one it has not is the model's\nto refuse or to move to the nearest.",
         "oneOf": [
+          {
+            "description": "No reasoning.",
+            "type": "string",
+            "const": "none"
+          },
           {
             "description": "Least.",
             "type": "string",
@@ -109,9 +114,24 @@
             "const": "high"
           },
           {
-            "description": "As much as the model will spend.",
+            "description": "More again.",
             "type": "string",
             "const": "xhigh"
+          },
+          {
+            "description": "The most of the ordinary rungs.",
+            "type": "string",
+            "const": "max"
+          },
+          {
+            "description": "Beyond `max`, where a model has it.",
+            "type": "string",
+            "const": "ultra"
+          },
+          {
+            "description": "Reasoning that persists, where a model has it.",
+            "type": "string",
+            "const": "persistent"
           }
         ]
       },

@@ -196,10 +196,14 @@ impl Turn {
                     web_search_arguments(&search)
                 });
                 let action = serde_json::to_string(&search.action).unwrap_or_default();
-                chunks.push(response(
-                    id,
-                    CallToolResult::success(vec![ContentBlock::text(action)]),
-                ));
+                // The action, and behind it the structured results,
+                // where Codex has them: a part of their own, so the
+                // first part reads as it always has.
+                let mut content = vec![ContentBlock::text(action)];
+                if let Some(results) = &search.results {
+                    content.push(ContentBlock::text(serde_json::to_string(results).unwrap_or_default()));
+                }
+                chunks.push(response(id, CallToolResult::success(content)));
                 chunks
             }
             ItemDetails::TodoList(list) => vec![notification(
