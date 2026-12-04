@@ -217,7 +217,7 @@ in Codex's source when the pin moves:
 
 | image | where | version | digest |
 |---|---|---|---|
-| the keyring | [`registry.diverge.network/ronald/codex-unofficial-keyring`](https://diverge.network/registry/ronald/codex-unofficial-keyring) | 1.0.0 | not released yet |
+| the keyring | [`registry.diverge.network/ronald/codex-unofficial-keyring`](https://diverge.network/registry/ronald/codex-unofficial-keyring) | 1.0.0 | `sha256:4d8411f0c90c2b388faba508d5b2f379d3cb955c7ad62d723f251e4d4966d8be` |
 | the agent | [`registry.diverge.network/ronald/codex-unofficial-agent`](https://diverge.network/registry/ronald/codex-unofficial-agent) | 1.0.0 | not released yet |
 
 Each is built for `linux/amd64` and `linux/arm64`. Each image's
