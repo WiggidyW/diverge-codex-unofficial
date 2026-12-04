@@ -54,8 +54,9 @@ agent's keyring: see "Credentials, and how a run chooses one".
   between runs.
 - **One agent, one conversation.** The conversation is a Codex thread,
   kept as its rollout files in the agent's `instance` database, and
-  every run resumes it. Each app-server gets a SQLite directory of its
-  own, which Codex rebuilds from the rollouts, removed when it stops.
+  every run resumes it. Codex keeps its SQLite state in its home, one
+  for the container's life; the first app-server after the container
+  starts rebuilds it from the rollouts.
 - **`config.toml` is written for every run**: the agent's knobs,
   approval `never` and full access (the container is the sandbox),
   credentials kept in memory only, sub-agents and image generation as
@@ -65,7 +66,8 @@ agent's keyring: see "Credentials, and how a run chooses one".
 - **Messages arriving mid-run are steered into the running turn**,
   without cutting off the answer being written, or begin a turn where
   none runs. Each message's user parts are said when Codex echoes it
-  into the conversation.
+  into the conversation. One arriving while no app-server is up, as
+  the run starts or changes credential, waits for the next.
 - **The run ends when nothing runs and nothing is waiting**: no turn
   on the conversation's thread or a sub-agent's, no message held, and
   every message in the conversation.
@@ -76,7 +78,7 @@ agent's keyring: see "Credentials, and how a run chooses one".
 - **What Codex makes is said whole**: the model's words, reasoning and
   images when each completes; tool calls when they begin and their
   results when they end; a sub-agent's work under the call that
-  reached it. No usage chunk is sent.
+  started it. No usage chunk is sent.
 
 ## Credentials, and how a run chooses one
 
@@ -93,8 +95,11 @@ key. A plan has a usage limit, so runs are spread over the tokens.
   as `CODEX_ACCESS_TOKEN` in its environment, or the API key by
   `account/login/start`, which with the `ephemeral` store Codex holds
   in memory alone. The app-server does not read `CODEX_API_KEY`.
-- **A token's usage is read from Codex's rate-limit notices**: the
-  fullest of the plan's windows that has a reset.
+- **A token's usage is its plan's general limit** (`codex`), read from
+  Codex's rate-limit notices: the fullest of its windows that has a
+  reset. A model may have a limit of its own beside it; when that one
+  refuses, the keyring is told the model is exhausted until that limit
+  resets, and the token goes on serving other models.
 - **A turn that fails is judged when it ends**, from the kind Codex
   gives the failure and never from its wording:
 
@@ -128,8 +133,9 @@ signed in with the next credential, on the same thread.
   sent twice, and no text is put in anyone's mouth.
 - **A thread the run began, which nothing entered**, is left, and the
   run's message is written to a new one.
-- **Messages enqueued meanwhile are kept** and written to the new
-  app-server. An enqueue is refused only once the whole run has ended.
+- **Messages enqueued meanwhile wait** and are written to the new
+  app-server. An enqueue is refused only once the whole run has ended,
+  as it is when the credential that failed was the last.
 
 ## Codex's version
 
