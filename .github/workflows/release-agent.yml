@@ -1,0 +1,30 @@
+# Releases the agent's image, `codex-unofficial-agent`, to
+# registry.diverge.network, by hand: Actions, this workflow, Run workflow.
+#
+# Its version is the `version` of `codex-unofficial-agent/Cargo.toml`.
+# It is tagged with that and with `latest`. What it does is
+# `release-image.yml`.
+#
+# Release the keyring first, and put its digest where the agent names it:
+# the agent names its keyring by digest, so an agent is released only after
+# the keyring it is for.
+
+name: release agent
+
+on:
+  workflow_dispatch:
+
+# One release of this image at a time, and none cut short.
+concurrency:
+  group: release-agent
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  id-token: write   # GitHub signs the run the token it publishes by
+
+jobs:
+  release:
+    uses: ./.github/workflows/release-image.yml
+    with:
+      image: codex-unofficial-agent

@@ -1,0 +1,36 @@
+[package]
+name = "codex-unofficial-keyring"
+description = "An unofficial Diverge tool container: the keyring that holds the credentials the Codex agent signs in with"
+publish = false
+# The image's version: what its release is tagged, beside `latest`. The
+# two images are released apart, so each has its own.
+version = "1.0.0"
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "codex-unofficial-keyring"
+path = "src/main.rs"
+
+[dependencies]
+# The SDK: the container's contract with the proxy beside it (the
+# registration, the daemon, Postgres), the caller the daemon attests
+# on every MCP request, and the grant the tool declares.
+diverge-sdk = { workspace = true }
+# The loopback HTTP server the proxy forwards to: `POST /register`,
+# and the MCP server at `/mcp`.
+axum = { version = "0.8.9" }
+# The MCP server: the handler trait, the model types, and the
+# streamable HTTP service the proxy speaks to.
+rmcp = { version = "3.11.0", default-features = false, features = ["server", "transport-streamable-http-server"] }
+# The JSON Schema of the arguments, for `--schema`, and of each tool's
+# parameters, for `tools/list`.
+schemars = { version = "1.2.3" }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = { version = "1.0.154", features = ["preserve_order"] }
+# The credentials' store: the tool's template database, through the
+# proxy's loopback pgwire.
+sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "tls-rustls", "postgres"] }
+tokio = { version = "1.54.1", default-features = false, features = ["macros", "net", "rt-multi-thread", "sync"] }

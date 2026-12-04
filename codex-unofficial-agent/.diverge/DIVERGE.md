@@ -72,6 +72,10 @@
         "description": "How Codex logs in: one of its own methods, tagged `method`,\neach carrying its credential. REQUIRED — no\nmethod is the default, because every one bills someone. See\n[`Auth`].",
         "$ref": "#/$defs/Auth"
       },
+      "manage_credentials": {
+        "description": "Whether the agent may manage the credentials in its keyring:\nset the API key, and list, add and delete access tokens. The\nagent has the keyring either way. `false` leaves it no tool of\nthe keyring's to call. Required: neither is the default.",
+        "type": "boolean"
+      },
       "dependencies": {
         "description": "The tool containers this agent depends on, each a dependency\ntool template the caller deploys and serves to it as an MCP\nserver, exactly as the SDK's [`Template`] states one: that\ntype's JSON Schema is what `--schema` prints for this member,\nin `/.diverge/DIVERGE.md`, and this list, unchanged, is what the\nregistration answers — one schema, from the one type, at both.\nAbsent is none.",
         "type": "array",
@@ -82,7 +86,8 @@
     },
     "required": [
       "model",
-      "auth"
+      "auth",
+      "manage_credentials"
     ],
     "$defs": {
       "Effort": {
@@ -708,7 +713,8 @@ A minimal template's arguments:
 ```json
 {
   "model": "the model to run",
-  "auth": { "method": "api_key", "api_key": "your OpenAI API key" }
+  "auth": { "method": "api_key", "api_key": "your OpenAI API key" },
+  "manage_credentials": false
 }
 ```
 
@@ -720,6 +726,9 @@ A minimal template's arguments:
   - `{"method": "workload_identity", "identity_token": "…",
     "federation_rule_id": "…", "context": "…"}`, the `context`
     optional.
+- **`manage_credentials`**, required, `true` or `false`: whether the
+  agent itself may change the credentials in its keyring. See
+  "The keyring" below.
 - **`effort`**: how much effort the model spends reasoning.
 - **`reasoning_summary`**: how much of its reasoning the model says.
 - **`verbosity`**: how long the model's answers run.
@@ -731,6 +740,17 @@ A minimal template's arguments:
 
 The credential is an argument, so whoever may read the template's
 arguments may read it.
+
+## The keyring
+
+Every agent made from this image comes with a keyring: a tool that
+holds one OpenAI API key and any number of Codex access tokens, shared
+by all of them. Its tools set the key, and list, add and delete the
+tokens. None of them shows a credential.
+
+`manage_credentials` decides whether the agent itself gets those
+tools. With `false` it has the keyring and cannot change what is in
+it. With `true` it can.
 
 ## Using it
 

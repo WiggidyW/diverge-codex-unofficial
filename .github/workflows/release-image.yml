@@ -1,27 +1,29 @@
-# Releases the image to registry.diverge.network, by hand: Actions, this
-# workflow, Run workflow. Built for every platform, pushed, and tagged
-# with its version and `latest`.
+# Releases one of the two images to registry.diverge.network: built for
+# every platform, pushed, and tagged with its version and `latest`.
+#
+# It is not run by itself. `release-keyring.yml` and `release-agent.yml`
+# each call it for one image, and each is run by hand.
 #
 # WHAT IT PUBLISHES
 #
-#   registry.diverge.network/ronald/codex-unofficial-agent:<version>
-#   registry.diverge.network/ronald/codex-unofficial-agent:latest
+#   registry.diverge.network/<namespace>/<image>:<version>
+#   registry.diverge.network/<namespace>/<image>:latest
 #
 #   Both tags name one multi-platform image. `<version>` is the `version`
-#   of `Cargo.toml`: to release a new version, change it there, commit,
-#   and run this. A version released again takes its tag, as `latest` is
-#   taken by every release: the tag then names the new image, and the
-#   old one is still there by its digest.
+#   of the image's own `Cargo.toml`. A version released again takes its
+#   tag, as `latest` is taken by every release: the tag then names the
+#   new image, and the old one is still there by its digest.
 #
 # THE VERSION OF DIVERGE IT IS BUILT FOR
 #
 #   The image's manifest is stated, at the registry, as built for the
-#   version of the Diverge SDK `Cargo.toml` depends on:
-#   `.github/scripts/diverge_version.py` reads it. It is read first, so
-#   a `Cargo.toml` it cannot read stops the run before the build, and
-#   stated last, of the image just tagged. A version Diverge has not
-#   released is refused by the registry, and fails the run with the
-#   image published and no version stated.
+#   version of the Diverge SDK the image's `Cargo.toml` depends on:
+#   `.github/scripts/diverge_version.py` reads it, following
+#   `workspace = true` to the root's `[workspace.dependencies]`. It is
+#   read first, so a `Cargo.toml` it cannot read stops the run before
+#   the build, and stated last, of the image just tagged. A version
+#   Diverge has not released is refused by the registry, and fails the
+#   run with the image published and no version stated.
 #
 # HOW IT SIGNS IN: NO SECRET
 #
@@ -46,40 +48,39 @@
 # PLATFORMS
 #
 #   linux/amd64 and linux/arm64: every platform a Diverge provider runs
-#   containers on. Each is built on a machine of its own architecture,
-#   with no emulation.
+#   containers on.
+#   Each is built on a machine of its own architecture, with no
+#   emulation, on the runner images Diverge's own release uses.
 #
 # HOW A MULTI-PLATFORM IMAGE IS PUT TOGETHER
 #
-#   build (amd64) -+
-#                  +- publish: one index naming both, tagged
-#   build (arm64) -+
+#   build (amd64) ─┐
+#                  ├─ publish: one index naming both, tagged
+#   build (arm64) ─┘
 #
 #   Each build pushes its platform's image by digest, with no tag. The
 #   publish job then pushes an index that names the two, under both tags.
 #   Nothing is tagged until both platforms are there.
 
-name: release
+name: release image
 
 on:
-  workflow_dispatch:
-
-# One release at a time, and none cut short.
-concurrency:
-  group: release
-  cancel-in-progress: false
-
-permissions:
-  contents: read
-  id-token: write   # GitHub signs the run the token it publishes by
+  workflow_call:
+    inputs:
+      image:
+        description: The image, which is its crate's name and its registry repository's.
+        required: true
+        type: string
+    outputs:
+      digest:
+        description: The digest of the multi-platform image that was published.
+        value: ${{ jobs.publish.outputs.digest }}
 
 env:
   REGISTRY: registry.diverge.network
   IDENTITY: https://identity.diverge.network
   # The registry namespace: the publishing account's username.
   NAMESPACE: ronald
-  # The image: its registry repository's name.
-  IMAGE: codex-unofficial-agent
 
 jobs:
   # ── The version, and that the run may publish ─────────────────────────
@@ -95,12 +96,12 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - id: read
-        name: Read the version from Cargo.toml
+        name: Read the version from the image's Cargo.toml
         run: |
           set -euo pipefail
-          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' "${{ inputs.image }}/Cargo.toml" | head -n 1)
           if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "::error::Cargo.toml states no version of the form 1.2.3"
+            echo "::error::${{ inputs.image }}/Cargo.toml states no version of the form 1.2.3"
             exit 1
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
@@ -108,7 +109,7 @@ jobs:
         name: Read the version of Diverge it is built for
         run: |
           set -euo pipefail
-          version=$(python3 .github/scripts/diverge_version.py ".")
+          version=$(python3 .github/scripts/diverge_version.py "${{ inputs.image }}")
           echo "Built for Diverge $version"
           echo "version=$version" >> "$GITHUB_OUTPUT"
       # Signed in here, and an upload begun and abandoned, for nothing
@@ -121,10 +122,10 @@ jobs:
         run: |
           set -euo pipefail
           basic=$(jq --raw-output --arg registry "$REGISTRY" '.auths[$registry].auth' ~/.docker/config.json)
-          uploads="https://$REGISTRY/v2/$NAMESPACE/$IMAGE/blobs/uploads/"
+          uploads="https://$REGISTRY/v2/$NAMESPACE/${{ inputs.image }}/blobs/uploads/"
           status=$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' --request POST --header "Authorization: Basic $basic" --header "Content-Length: 0" "$uploads")
           if [ "$status" != "202" ]; then
-            echo "::error::registry.diverge.network would not take a push to $NAMESPACE/$IMAGE ($status). Make that repository at the registry, and add this GitHub repository under its Publishers."
+            echo "::error::registry.diverge.network would not take a push to $NAMESPACE/${{ inputs.image }} ($status). Make that repository at the registry, and add this GitHub repository under its Publishers."
             exit 1
           fi
 
@@ -151,7 +152,7 @@ jobs:
         run: |
           docker buildx build \
             --platform "${{ matrix.platform }}" \
-            --file Containerfile \
+            --file "${{ inputs.image }}/Containerfile" \
             --provenance=false --sbom=false \
             --cache-to type=local,dest=/tmp/cache,mode=max \
             .
@@ -163,10 +164,10 @@ jobs:
           set -euo pipefail
           docker buildx build \
             --platform "${{ matrix.platform }}" \
-            --file Containerfile \
+            --file "${{ inputs.image }}/Containerfile" \
             --provenance=false --sbom=false \
             --cache-from type=local,src=/tmp/cache \
-            --output "type=image,name=$REGISTRY/$NAMESPACE/$IMAGE,push-by-digest=true,name-canonical=true,push=true" \
+            --output "type=image,name=$REGISTRY/$NAMESPACE/${{ inputs.image }},push-by-digest=true,name-canonical=true,push=true" \
             --metadata-file /tmp/metadata.json \
             .
           mkdir --parents /tmp/digests
@@ -202,7 +203,7 @@ jobs:
         name: Tag the multi-platform image with its version, and as latest
         run: |
           set -euo pipefail
-          name="$REGISTRY/$NAMESPACE/$IMAGE"
+          name="$REGISTRY/$NAMESPACE/${{ inputs.image }}"
           version="${{ needs.version.outputs.version }}"
           sources=()
           for file in /tmp/digests/*; do
@@ -212,7 +213,7 @@ jobs:
           digest=$(docker buildx imagetools inspect "$name:$version" --format '{{json .Manifest}}' | jq --raw-output .digest)
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
           {
-            echo "## $IMAGE $version"
+            echo "## ${{ inputs.image }} $version"
             echo
             echo "Published as \`$name:$version\` and \`$name:latest\`."
             echo
@@ -226,7 +227,7 @@ jobs:
             echo "A Diverge template names the image by the first digest:"
             echo
             echo '```json'
-            echo "{\"digest\": \"$digest\", \"references\": [{\"registry\": \"$REGISTRY\", \"name\": \"$NAMESPACE/$IMAGE\"}]}"
+            echo "{\"digest\": \"$digest\", \"references\": [{\"registry\": \"$REGISTRY\", \"name\": \"$NAMESPACE/${{ inputs.image }}\"}]}"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
       - name: State the version of Diverge it is built for
@@ -236,8 +237,8 @@ jobs:
         run: |
           set -euo pipefail
           basic=$(jq --raw-output --arg registry "$REGISTRY" '.auths[$registry].auth' ~/.docker/config.json)
-          address="https://$REGISTRY/namespaces/$NAMESPACE/repositories/$IMAGE/manifests/$DIGEST"
-          status=$(curl --silent --show-error --output /tmp/stated.json --write-out '%{http_code}' --request PATCH --header "Authorization: Basic $basic" --header "Content-Type: application/json" --data "$(jq --null-input --compact-output --arg version "$DIVERGE" '{diverge_version: $version}')" "$address")
+          address="https://$REGISTRY/namespaces/$NAMESPACE/repositories/${{ inputs.image }}/manifests/$DIGEST"
+          status=$(curl --silent --show-error --output /tmp/stated.json --write-out '%{http_code}' --request PATCH             --header "Authorization: Basic $basic" --header "Content-Type: application/json"             --data "$(jq --null-input --compact-output --arg version "$DIVERGE" '{diverge_version: $version}')" "$address")
           if [ "$status" != "200" ]; then
             echo "::error::registry.diverge.network would not state $DIGEST as built for Diverge $DIVERGE ($status): $(cat /tmp/stated.json)"
             exit 1

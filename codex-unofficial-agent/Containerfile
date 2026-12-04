@@ -10,11 +10,11 @@
 # Apache-2.0, so nothing forbids shipping it, and a starting container
 # needs no registry. The pin lives HERE and nowhere else.
 #
-# Build from THIS directory. The crate takes the Diverge SDK from
-# crates.io, so the build needs the network and nothing beside this
-# directory:
+# Build from the REPOSITORY ROOT, which is the workspace: the crates
+# take the Diverge SDK from crates.io, so the build needs the network
+# and nothing beside the repository:
 #
-#     podman build -f Containerfile .
+#     podman build -f codex-unofficial-agent/Containerfile .
 #
 # Debian, deliberately: skills carry scripts, and scripts want a real
 # distro underneath — apt, glibc, and a first-class Python — not
@@ -32,11 +32,14 @@ FROM docker.io/library/rust:1.98.0@sha256:271849e998ffce5776454bbf98c5dc21baafc8
 
 WORKDIR /build
 
+# The workspace, whole: its manifest names both crates, so both are
+# there, and this one is built.
 COPY Cargo.toml Cargo.lock ./
-COPY src src
+COPY codex-unofficial-agent codex-unofficial-agent
+COPY codex-unofficial-keyring codex-unofficial-keyring
 
-# --locked: the versions the lockfile beside the crate resolved.
-RUN cargo build --release --locked
+# --locked: the versions the workspace's lockfile resolved.
+RUN cargo build --release --locked -p codex-unofficial-agent
 
 # debian:sid, by digest.
 FROM docker.io/library/debian:sid@sha256:c1acdb109bacb5adf0f2078892ac177ee2e2ce6f88e96c5b743998b5489d36a9
@@ -74,7 +77,7 @@ COPY third_party/codex /usr/share/doc/codex
 COPY --from=build /build/target/release/codex-unofficial-agent /usr/local/bin/codex-unofficial-agent
 
 # The image's arguments schema and its description, read by the proxy.
-COPY .diverge /.diverge
+COPY codex-unofficial-agent/.diverge /.diverge
 
 # The harness's own server, on the loopback: 8080, or whatever `PORT`
 # names. Nothing is exposed — the proxy the host injects is the only

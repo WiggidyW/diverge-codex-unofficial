@@ -1,0 +1,48 @@
+# The codex-unofficial-keyring image: the keyring alone, a musl binary
+# on Alpine.
+#
+# The container proxy is NOT in this image. The host injects it at
+# runtime, and it may not be up at all until a request comes — which
+# is why the program touches nothing of the proxy's until a call
+# first needs it: no daemon, no database, before then.
+#
+# Build from the REPOSITORY ROOT, which is the workspace: the crates
+# take the Diverge SDK from crates.io, so the build needs the network
+# and nothing beside the repository:
+#
+#     podman build -f codex-unofficial-keyring/Containerfile .
+#
+# Digests pinned from Docker Hub; bump deliberately.
+
+# rust:1.98.0-alpine3.24 — the musl toolchain is the image's default
+# target, so what it builds runs on the Alpine below.
+FROM docker.io/library/rust:1.98.0-alpine3.24@sha256:a10e64dd139b7387337c7fbe8aca31b959b57b2fd4c8ae20a02cf1d6ea424dce AS build
+
+# `ring` (rustls' crypto) compiles C; build-base is the whole musl C
+# toolchain.
+RUN apk add --no-cache build-base
+
+WORKDIR /build
+
+# The workspace, whole: its manifest names both crates, so both are
+# there, and this one is built.
+COPY Cargo.toml Cargo.lock ./
+COPY codex-unofficial-agent codex-unofficial-agent
+COPY codex-unofficial-keyring codex-unofficial-keyring
+
+# --locked: the versions the workspace's lockfile resolved.
+RUN cargo build --release --locked -p codex-unofficial-keyring
+
+# alpine:latest, by digest.
+FROM docker.io/library/alpine@sha256:28bd5fe8b56d1bd048e5babf5b10710ebe0bae67db86916198a6eec434943f8b
+
+COPY --from=build /build/target/release/codex-unofficial-keyring /usr/local/bin/codex-unofficial-keyring
+
+# The image's arguments schema and its description, read by the proxy.
+COPY codex-unofficial-keyring/.diverge /.diverge
+
+# The program's own server, on the loopback: 8080, or whatever `PORT`
+# names. Nothing is exposed — the proxy the host injects is the only
+# thing that dials it, and it is beside it.
+
+ENTRYPOINT ["/usr/local/bin/codex-unofficial-keyring"]

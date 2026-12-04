@@ -48,6 +48,7 @@ mod claim;
 mod config;
 mod content;
 mod continuation;
+mod keyring;
 mod login;
 mod queue;
 mod registration;
@@ -302,8 +303,9 @@ async fn run(
 /// and a login method whose credential is empty
 /// (`{"kind":"auth"}`, the two rules across fields); an agent already
 /// registered is `409`, whatever the second carries — the agent
-/// never changes. `200`, with the tools the agent depends on passed
-/// back, is the agent held.
+/// never changes. `200`, with the agent's keyring and the tools its
+/// arguments list passed back as what it depends on, is the agent
+/// held.
 async fn register(
     Json(request): Json<diverge_sdk::container_proxy::inside::register::request::Request>,
 ) -> Result<(StatusCode, Json<Response>), Refusal> {
@@ -322,7 +324,13 @@ async fn register(
     if let Err(mismatch) = agent.check() {
         return Err((StatusCode::BAD_REQUEST, Json(mismatch.message())));
     }
-    let dependencies = agent.dependencies.clone();
+    // The agent's keyring first, then every dependency its arguments
+    // list, in their order. One listed that is the keyring itself is
+    // declared once.
+    let keyring = keyring::dependency(&request.image);
+    let mut dependencies = agent.dependencies.clone();
+    dependencies.retain(|listed| listed != &keyring);
+    dependencies.insert(0, keyring);
     match registration::register(agent) {
         Ok(()) => Ok((StatusCode::OK, Json(Response { dependencies, permissions: Vec::new() }))),
         Err(_) => Err((

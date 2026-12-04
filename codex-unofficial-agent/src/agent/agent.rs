@@ -54,6 +54,11 @@ pub struct Agent {
     /// method is the default, because every one bills someone. See
     /// [`Auth`].
     pub auth: Auth,
+    /// Whether the agent may manage the credentials in its keyring:
+    /// set the API key, and list, add and delete access tokens. The
+    /// agent has the keyring either way. `false` leaves it no tool of
+    /// the keyring's to call. Required: neither is the default.
+    pub manage_credentials: bool,
     /// The tool containers this agent depends on, each a dependency
     /// tool template the caller deploys and serves to it as an MCP
     /// server, exactly as the SDK's [`Template`] states one: that

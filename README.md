@@ -16,7 +16,8 @@ The agent's template arguments:
 ```json
 {
   "model": "the model to run",
-  "auth": { "method": "api_key", "api_key": "your OpenAI API key" }
+  "auth": { "method": "api_key", "api_key": "your OpenAI API key" },
+  "manage_credentials": false
 }
 ```
 
@@ -24,19 +25,20 @@ The agent's template arguments:
 |---|---|
 | `model` | The model to run. Required. |
 | `auth` | How Codex signs in, tagged by `method`: `api_key`, `access_token`, `auth_file` (the whole `auth.json` of a ChatGPT sign-in) or `workload_identity`. Required. |
+| `manage_credentials` | Whether the agent itself may change the credentials in its keyring. Required. |
 | `effort` | How much effort the model spends reasoning. Optional. |
 | `reasoning_summary` | How much of its reasoning the model says. Optional. |
 | `verbosity` | How long the model's answers run. Optional. |
 | `web_search` | Whether Codex may search the web. Absent is off. Optional. |
 | `provider` | Another endpoint than OpenAI's own. Requires the `api_key` method. Optional. |
-| `dependencies` | The tool containers the agent depends on. Optional. |
+| `dependencies` | More tool containers the agent depends on, beside its keyring. Optional. |
 
 The credential is an argument of the template, so whoever may read the
 template's arguments may read it.
 
 ## How it works
 
-- **Codex is in the image**, pinned at 0.173.0 in the `Containerfile`, with its license and notice. A starting
+- **Codex is in the agent's image**, pinned at 0.173.0 in the `Containerfile`, with its license and notice. A starting
   container needs no registry.
 - **One `codex exec` per turn**, on a resumed thread.
 - **One agent, one conversation.** The conversation is kept in the
@@ -53,7 +55,7 @@ harness depends on four things of Codex's, which are what to compare
 in Codex's source when the pin moves:
 
 - **The `--json` events** (`codex-rs/exec/src/exec_events.rs`), which
-  `src/response/` reads.
+  the agent's `src/response/` reads.
 - **The `codex exec` options** the harness passes
   (`src/run/process.rs`).
 - **The `config.toml` keys** it writes (`src/config.rs`).
@@ -65,40 +67,77 @@ written against. The events gained one optional field, the web
 search's `results`, and the effort levels gained four; both are taken
 up. The rest was unchanged. None of it has been run against Codex.
 
-## Image
+## The two images
 
-`registry.diverge.network/ronald/codex-unofficial-agent`, for
-`linux/amd64` and `linux/arm64`.
+- **`codex-unofficial-agent`** is the agent: the harness that runs
+  Codex. It declares the keyring as its dependency by itself.
+- **`codex-unofficial-keyring`** is the agent's keyring: a dependency
+  tool that holds one OpenAI API key and any number of Codex access
+  tokens, in its template's database.
 
-| version | digest |
-|---|---|
-| 1.0.0 | not released yet |
+### The keyring
 
-[The image's document](.diverge/DIVERGE.md) states its arguments in
-full, with their schema.
+- **One for every agent of the agent's image.** The keyring is of
+  scope `template`, and the agent declares it with one argument, the
+  digest of the agent's own image. Every agent of that image declares
+  the same keyring, whatever its own template, so they share its
+  credentials.
+- **Four tools:** `set_api_key`, `list_access_tokens`,
+  `add_access_token`, `delete_access_token`. None returns a
+  credential: the key is never read back, and a token is listed by
+  its id and its last four characters.
+- **Who is served them.** Every request carries the caller the daemon
+  attested. An agent whose image is the Codex agent's is served the
+  tools only where its template's `manage_credentials` is `true`,
+  which the keyring reads from the daemon. Every other caller is
+  served them. So an agent can have the keyring and not be able to
+  change what is in it.
+- **The agent does not read the keyring yet.** It still signs in with
+  its own `auth` argument. The keyring's API, which the agent will
+  take its credentials from, is not built.
+
+## Images
+
+| image | where | version | digest |
+|---|---|---|---|
+| the keyring | `registry.diverge.network/ronald/codex-unofficial-keyring` | 1.0.0 | not released yet |
+| the agent | `registry.diverge.network/ronald/codex-unofficial-agent` | 1.0.0 | not released yet |
+
+Each is built for `linux/amd64` and `linux/arm64`. Each image's
+document states its arguments in full, with their schema:
+
+- [The agent's](codex-unofficial-agent/.diverge/DIVERGE.md)
+- [The keyring's](codex-unofficial-keyring/.diverge/DIVERGE.md)
 
 ## Building
 
-The crate takes the Diverge SDK from crates.io, so a build needs the
-network and nothing beside this directory:
+The repository is one workspace, and each image is built from its
+root. The crates take the Diverge SDK from crates.io, so a build needs
+the network and nothing beside the repository:
 
 ```sh
-podman build -f Containerfile .
+podman build -f codex-unofficial-keyring/Containerfile .
+podman build -f codex-unofficial-agent/Containerfile .
 ```
 
 ## Releasing
 
-Change `version` in `Cargo.toml`, commit, and run the `release`
-workflow by hand: Actions, release, Run workflow. It builds both
-platforms on their own runners, pushes them, and tags the pair with the
-version and `latest`. It signs in with no secret: the registry
-repository lists this GitHub repository as a publisher.
+Each image has a workflow, run by hand: on GitHub, **Actions**, then
+**release keyring** or **release agent**, then **Run workflow**.
 
-The release also tells the registry which version of Diverge the image
-is built for: the version of the `diverge-sdk` dependency in
-`Cargo.toml`. The dependency must name one version, as `"1.0.2"` or
-`{ version = "1.0.2" }` do: a range, or a `git` or `path` dependency
-with no version, stops the run before the build.
+- **The version** is the `version` in the image's own `Cargo.toml`.
+- **The keyring first, then the agent.** The agent names its keyring
+  by digest: release the keyring, read its digest from the run's
+  summary, set `KEYRING_DIGEST` in
+  `codex-unofficial-agent/src/keyring.rs`, commit, and release the
+  agent. Until that is set, the agent declares an image no registry
+  holds.
+- **It signs in with no secret:** each registry repository lists this
+  GitHub repository as a publisher.
+- **The version of Diverge it is built for** is the version of the
+  `diverge-sdk` dependency in the root's `[workspace.dependencies]`.
+  The registry is told it of the image just published. The dependency
+  must name one version, as `"1.0.2"` or `{ version = "1.0.2" }` do.
 
 ## License
 
