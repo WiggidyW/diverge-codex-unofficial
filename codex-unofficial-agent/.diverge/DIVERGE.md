@@ -2,92 +2,64 @@
 {
   "type": "agent",
   "name": "codex-unofficial-agent",
-  "description": "An unofficial agent that runs the OpenAI Codex CLI.",
+  "description": "An unofficial agent that runs the OpenAI Codex CLI, signed in from its keyring.",
   "schema": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "title": "Agent",
-    "description": "An agent running against Codex.\n\nFew knobs, and not because anything is missing: Codex decides its\nown sampling, its own tools and its own loop, and what it exposes\nto a caller is the model, how hard it reasons and how it speaks,\nwhether it may search the web, where it sends its requests, and\nhow it logs in — the method and, with it, its credential, an\nargument like any other (see [`Auth`]). Each field is\none config key or flag, named in its doc; every `Option` absent\nleaves that key unset, so Codex applies its own default for the\nmodel — except [`web_search`](Self::web_search), where absent is\noff, because nothing is on by omission.",
+    "description": "An agent running against Codex.\n\nEvery argument is required, and none has a default: what the agent\ndoes is stated in full by whoever makes it. No credential is an\nargument: what Codex signs in with is in the agent's keyring, a\ndependency tool every agent of this image declares and shares. See\n[`keyring`](crate::keyring).",
     "type": "object",
     "properties": {
       "model": {
-        "description": "The model to run: `model` (`--model`), in the endpoint's own\nnaming.",
+        "description": "The model to run: `model`, in OpenAI's own naming.",
         "type": "string"
+      },
+      "keyring_manager": {
+        "description": "Whether the agent may manage the credentials in its keyring:\nset the API key, list, add and delete access tokens, and list\nthe runs made on each. The agent has the keyring either way.\n`false` leaves it no tool of the keyring's to call.",
+        "type": "boolean"
       },
       "effort": {
         "description": "How much effort the model spends reasoning:\n`model_reasoning_effort`. See [`Effort`].",
-        "anyOf": [
-          {
-            "$ref": "#/$defs/Effort"
-          },
-          {
-            "type": "null"
-          }
-        ]
+        "$ref": "#/$defs/Effort"
       },
       "reasoning_summary": {
         "description": "How much of its reasoning the model says out loud:\n`model_reasoning_summary`. What the stream's reasoning chunks\ncarry. See [`Summary`].",
-        "anyOf": [
-          {
-            "$ref": "#/$defs/Summary"
-          },
-          {
-            "type": "null"
-          }
-        ]
+        "$ref": "#/$defs/Summary"
       },
       "verbosity": {
         "description": "How long the model's answers run: `model_verbosity`. See\n[`Verbosity`].",
-        "anyOf": [
-          {
-            "$ref": "#/$defs/Verbosity"
-          },
-          {
-            "type": "null"
-          }
-        ]
+        "$ref": "#/$defs/Verbosity"
       },
       "web_search": {
-        "description": "Whether, and how, the model may search the web: `web_search`.\nA capability of Codex itself rather than a tool of the\ncaller's — Codex performs the search and never calls out.\nABSENT IS `disabled`. See [`WebSearch`].",
-        "anyOf": [
-          {
-            "$ref": "#/$defs/WebSearch"
-          },
-          {
-            "type": "null"
-          }
-        ]
+        "description": "Whether, and how, the model may search the web: `web_search`.\nCodex performs the search itself. See [`WebSearch`].",
+        "$ref": "#/$defs/WebSearch"
       },
-      "provider": {
-        "description": "Where requests go instead of OpenAI: a `model_providers` entry\nthe harness writes and selects, keyed by `CODEX_API_KEY` — so\nit requires the `api_key` login, and the registration refuses\nit beside another. Absent is OpenAI's own endpoint. See\n[`Provider`].",
-        "anyOf": [
-          {
-            "$ref": "#/$defs/Provider"
-          },
-          {
-            "type": "null"
-          }
-        ]
+      "sub_agents": {
+        "description": "Whether the model may start sub-agents: other Codex agents it\nhands work to, on threads of their own, whose work the stream\nshows under the call that started them.",
+        "type": "boolean"
       },
-      "auth": {
-        "description": "How Codex logs in: one of its own methods, tagged `method`,\neach carrying its credential. REQUIRED — no\nmethod is the default, because every one bills someone. See\n[`Auth`].",
-        "$ref": "#/$defs/Auth"
-      },
-      "keyring_manager": {
-        "description": "Whether the agent may manage the credentials in its keyring:\nset the API key, and list, add and delete access tokens. The\nagent has the keyring either way. `false` leaves it no tool of\nthe keyring's to call. Required: neither is the default.",
+      "image_generation": {
+        "description": "Whether the model may make images. Codex offers it only signed\nin with an access token of a paid ChatGPT plan, and only to a\nmodel that takes images in; signed in with the API key, the\nmodel has no way to make one.",
         "type": "boolean"
       },
       "dependencies": {
-        "description": "The tool containers this agent depends on, each a dependency\ntool template the caller deploys and serves to it as an MCP\nserver, exactly as the SDK's [`Template`] states one: that\ntype's JSON Schema is what `--schema` prints for this member,\nin `/.diverge/DIVERGE.md`, and this list, unchanged, is what the\nregistration answers — one schema, from the one type, at both.\nAbsent is none.",
+        "description": "The tool containers this agent depends on, beside its keyring,\neach a dependency tool template the caller deploys and serves to\nit as an MCP server, exactly as the SDK's [`Template`] states\none. Empty is none.",
         "type": "array",
         "items": {
           "$ref": "#/$defs/Template"
         }
       }
     },
+    "additionalProperties": false,
     "required": [
       "model",
-      "auth",
-      "keyring_manager"
+      "keyring_manager",
+      "effort",
+      "reasoning_summary",
+      "verbosity",
+      "web_search",
+      "sub_agents",
+      "image_generation",
+      "dependencies"
     ],
     "$defs": {
       "Effort": {
@@ -141,7 +113,7 @@
         ]
       },
       "Summary": {
-        "description": "How much of its reasoning the model says out loud: Codex's\n`model_reasoning_summary`. What the run's reasoning chunks carry —\nCodex streams the summary, never the raw reasoning, so this is\nthe whole of what a caller can see of the model thinking.",
+        "description": "How much of its reasoning the model says out loud: Codex's\n`model_reasoning_summary`. What the run's reasoning chunks carry:\nthe summary, or, where a model gives none and Codex shows the\nreasoning itself, the reasoning.",
         "oneOf": [
           {
             "description": "The model decides.",
@@ -166,7 +138,7 @@
         ]
       },
       "Verbosity": {
-        "description": "How long the model's answers run: Codex's `model_verbosity`,\nhonored by the models that take it (the reference names the GPT-5\nfamily on the Responses API) and unset otherwise.",
+        "description": "How long the model's answers run: Codex's `model_verbosity`,\nhonored by the models that take it.",
         "oneOf": [
           {
             "description": "Terse.",
@@ -186,7 +158,7 @@
         ]
       },
       "WebSearch": {
-        "description": "Whether, and how, the model may search the web: Codex's\n`web_search`, its four values as Codex spells them. Codex performs\nthe search itself — it is a capability of the upstream, not a tool\nthe caller serves — so a search never appears on the stream as\none of the caller's tool calls. The harness writes `disabled` when\nthe agent says nothing.",
+        "description": "Whether, and how, the model may search the web: Codex's\n`web_search`, its four values as Codex spells them. Codex performs\nthe search itself: it is a capability of the upstream, not a tool\nthe caller serves. The stream shows each search as a call of the\ntool `web_search`.",
         "oneOf": [
           {
             "description": "No search at all.",
@@ -207,109 +179,6 @@
             "description": "Live fetches of the pages themselves.",
             "type": "string",
             "const": "live"
-          }
-        ]
-      },
-      "Provider": {
-        "description": "An endpoint other than OpenAI's: one `model_providers` entry the\nharness writes as `model_providers.diverge` and selects with\n`model_provider = \"diverge\"`. The entry's `env_key` is\n`CODEX_API_KEY` — the variable the `api_key` login method hands\nits key to Codex under — and its `wire_api` is\n`responses`, the one value the configuration reference names, so\nthe endpoint must speak the Responses API, which the Diverge relay\nand every upstream this protocol routes do.\n\nAbsent, Codex's own `openai` provider is used, with whatever\nlogin the agent's [`auth`](super::Agent::auth) names. Present, the\nentry REQUIRES the `api_key` method: a ChatGPT login speaks only\nto OpenAI's own backend, and no other method fills an `env_key`,\nso the registration refuses a provider beside any other method\n(`400`, `{\"kind\":\"auth\"}`).",
-        "type": "object",
-        "properties": {
-          "base_url": {
-            "description": "The base URL, `/v1` included: `model_providers.diverge.base_url`.",
-            "type": "string"
-          }
-        },
-        "required": [
-          "base_url"
-        ]
-      },
-      "Auth": {
-        "description": "The login method, and with it the ONE credential the agent logs in\nwith.\n\nEach method carries its credential as a member of its own: an\nargument like any other, held from registration for the\ncontainer's life. The four are Codex's own ways in, as its source\nhas them (`rust-v0.163.0`, against the pinned `0.153.4`), and\nnothing the run does with them is invented: a variable Codex\nreads, or a file at the path Codex reads. No credential is empty:\nthe registration refuses one that is, naming the member and never\nits value. [`fmt::Debug`] names the method and nothing else, so no\ncredential is ever formatted.\n\n`OPENAI_API_KEY` in the environment is NOT one of them. Codex's\nbuilt-in `openai` provider has no `env_key` — the variable only\nprefills the interactive login — so a key in the environment under\nthat name logs nothing in. `CODEX_API_KEY` is the variable the\ncredential store reads first, and `codex exec` honours it; the\n`api_key` method is its key handed to Codex under that name.\n\nA ChatGPT login — the `auth_file` method with ChatGPT tokens in\nit — speaks only to OpenAI's own backend, and a\n[`provider`](super::Agent::provider) beside one fails as itself,\nin Codex's words; a provider's entry is keyed by `CODEX_API_KEY`,\nso a provider REQUIRES `api_key`, and the registration refuses\nthe pair otherwise. Tagged `method`, snake case on the wire.",
-        "oneOf": [
-          {
-            "description": "An OpenAI API key, put in the process environment as\n`CODEX_API_KEY`, the top-precedence credential — above\n`auth.json`, which is never written under this method. Bills\nthe platform at API rates. The one method a\n[`provider`](super::Agent::provider) composes with.",
-            "type": "object",
-            "properties": {
-              "method": {
-                "type": "string",
-                "const": "api_key"
-              },
-              "api_key": {
-                "description": "The key. Not empty.",
-                "type": "string"
-              }
-            },
-            "required": [
-              "method",
-              "api_key"
-            ]
-          },
-          {
-            "description": "A personal access token (`at-…`) or an Agent Identity JWT, put\nin the process environment as `CODEX_ACCESS_TOKEN`, where\nCodex's credential store reads it after `CODEX_API_KEY`.",
-            "type": "object",
-            "properties": {
-              "method": {
-                "type": "string",
-                "const": "access_token"
-              },
-              "access_token": {
-                "description": "The token. Not empty.",
-                "type": "string"
-              }
-            },
-            "required": [
-              "method",
-              "access_token"
-            ]
-          },
-          {
-            "description": "Codex's own `auth.json`, whole, written to\n`$CODEX_HOME/auth.json` before every loop and read back after\nthe loop's last turn. Codex rewrites the file in place when a\nChatGPT login refreshes — the three tokens and `last_refresh`\nrotate, five minutes before the access token's expiry, eight\ndays after `last_refresh`, or on a `401` — and what it leaves\nis kept in the agent's own `instance` database, so the next\nloop, and the next start of the container, finds the refreshed\nlogin: see [`login`](crate::login) for the rule. Bills\nwhatever the login is.",
-            "type": "object",
-            "properties": {
-              "method": {
-                "type": "string",
-                "const": "auth_file"
-              },
-              "auth": {
-                "description": "The file's content, a JSON object of any kind the file\ntakes — ChatGPT tokens (`auth_mode`, `tokens {id_token,\naccess_token, refresh_token, account_id}`, `last_refresh`),\nan `OPENAI_API_KEY` member, a `personal_access_token`, an\n`agent_identity`, Bedrock credentials. Not empty.",
-                "type": "object",
-                "additionalProperties": true
-              }
-            },
-            "required": [
-              "method",
-              "auth"
-            ]
-          },
-          {
-            "description": "Workload identity federation: an identity token exchanged\nagainst a federation rule. The token is written to\n`$CODEX_HOME/identity-token` and named to Codex by\n`OPENAI_IDENTITY_TOKEN_FILE`, with `OPENAI_FEDERATION_RULE_ID`\nand, when given, `OPENAI_WORKLOAD_IDENTITY_CONTEXT` from the\ntwo members beside it.",
-            "type": "object",
-            "properties": {
-              "method": {
-                "type": "string",
-                "const": "workload_identity"
-              },
-              "identity_token": {
-                "description": "The identity token. Not empty.",
-                "type": "string"
-              },
-              "federation_rule_id": {
-                "description": "The federation rule the token is exchanged against:\n`OPENAI_FEDERATION_RULE_ID`.",
-                "type": "string"
-              },
-              "context": {
-                "description": "The workload's context, when the rule wants one:\n`OPENAI_WORKLOAD_IDENTITY_CONTEXT`. Absent leaves the\nvariable unset.",
-                "type": [
-                  "string",
-                  "null"
-                ]
-              }
-            },
-            "required": [
-              "method",
-              "identity_token",
-              "federation_rule_id"
-            ]
           }
         ]
       },
@@ -340,7 +209,7 @@
             "description": "The one provider the tool container runs on, and the volumes of\nthat provider it mounts: see [`Provider`]. Named only with at\nleast one volume mount. Absent, the caller chooses a provider\nat each start, and the tool mounts no volume of one directly.\nAbsent from the JSON when absent here.",
             "anyOf": [
               {
-                "$ref": "#/$defs/Provider2"
+                "$ref": "#/$defs/Provider"
               },
               {
                 "type": "null"
@@ -426,26 +295,6 @@
         "required": [
           "registry",
           "name"
-        ]
-      },
-      "Provider2": {
-        "description": "Pin every agent, or every tool, made from a template to one\nprovider, and mount that provider's volumes in each. Named on a\n[template](crate::daemon::template::Template), and fixed with it.\n\nA volume is a provider's own: named in that provider's listing,\nkept on that provider's disk, and meaning nothing to any other.\nSo a container that mounts volumes can run on one provider only,\nthe one the volumes belong to, and this is where a template says\nso — the provider by its [`Identity`], as the daemon knows it, and\nthe mounts by that provider's names. A template without one leaves\nthe provider to the create, which names it by its identity alone,\nits volume mounts beside it: see\n[`Inner`](crate::daemon::create::Inner).\n\n# The identity is the daemon's\n\nThe same object the agent's log names a provider by, in an\n[`active`](crate::daemon::agent_log::Active)\nitem: its `(issuer, subject)`. A provider the daemon does not\naccept by that identity is the template create's error.",
-        "type": "object",
-        "properties": {
-          "identity": {
-            "description": "Which provider. See [`Identity`].",
-            "$ref": "#/$defs/Peer"
-          },
-          "volume_mounts": {
-            "description": "Volumes of that provider, made visible inside the container.\n\nOrdered, and applied in order. See [`VolumeMount`] for how one\nis named without a host path; the `volume_name` is a name in the\ndaemon's listing from THAT provider. No mount's path, in any\nlist of the template or of a create from it, is a prefix of\nanother's: mounting INTO a directory the image owns is the\npoint, and mounts stacking on each other is not. Empty is the\ntemplate create's error: a template names a provider only for\nthe volumes of it that it mounts. Every volume named is one the\nprovider lists when the template is made, and the template\nholds it from then until the template is deleted: no volume a\nlive template names is deleted.",
-            "type": "array",
-            "items": {
-              "$ref": "#/$defs/VolumeMount"
-            }
-          }
-        },
-        "required": [
-          "identity"
         ]
       },
       "Peer": {
@@ -670,6 +519,26 @@
             "const": "api"
           }
         ]
+      },
+      "Provider": {
+        "description": "Pin every agent, or every tool, made from a template to one\nprovider, and mount that provider's volumes in each. Named on a\n[template](crate::daemon::template::Template), and fixed with it.\n\nA volume is a provider's own: named in that provider's listing,\nkept on that provider's disk, and meaning nothing to any other.\nSo a container that mounts volumes can run on one provider only,\nthe one the volumes belong to, and this is where a template says\nso — the provider by its [`Identity`], as the daemon knows it, and\nthe mounts by that provider's names. A template without one leaves\nthe provider to the create, which names it by its identity alone,\nits volume mounts beside it: see\n[`Inner`](crate::daemon::create::Inner).\n\n# The identity is the daemon's\n\nThe same object the agent's log names a provider by, in an\n[`active`](crate::daemon::agent_log::Active)\nitem: its `(issuer, subject)`. A provider the daemon does not\naccept by that identity is the template create's error.",
+        "type": "object",
+        "properties": {
+          "identity": {
+            "description": "Which provider. See [`Identity`].",
+            "$ref": "#/$defs/Peer"
+          },
+          "volume_mounts": {
+            "description": "Volumes of that provider, made visible inside the container.\n\nOrdered, and applied in order. See [`VolumeMount`] for how one\nis named without a host path; the `volume_name` is a name in the\ndaemon's listing from THAT provider. No mount's path, in any\nlist of the template or of a create from it, is a prefix of\nanother's: mounting INTO a directory the image owns is the\npoint, and mounts stacking on each other is not. Empty is the\ntemplate create's error: a template names a provider only for\nthe volumes of it that it mounts. Every volume named is one the\nprovider lists when the template is made, and the template\nholds it from then until the template is deleted: no volume a\nlive template names is deleted.",
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/VolumeMount"
+            }
+          }
+        },
+        "required": [
+          "identity"
+        ]
       }
     }
   },
@@ -678,7 +547,7 @@
   "chat": {
     "prompt_modalities": {
       "image": true,
-      "audio": false,
+      "audio": true,
       "file": false
     }
   },
@@ -698,69 +567,107 @@ Source: [github.com/WiggidyW/diverge-codex-unofficial](https://github.com/Wiggid
 
 ## What you need
 
-A way for Codex to sign in. One of:
+A way for Codex to sign in, put in the agent's keyring. One or both
+of:
 
+- **A ChatGPT plan's Codex access token**: a personal access token,
+  which starts `at-`, or an Agent Identity JWT.
 - **An OpenAI API key.**
-- **A ChatGPT sign-in:** the `auth.json` file Codex writes when you
-  sign in with `codex login` on your own machine.
-- **An access token**, or **workload identity**, if your organization
-  uses them.
 
 ## Arguments
 
-A minimal template's arguments:
+Every argument is required. A template's arguments:
 
 ```json
 {
   "model": "the model to run",
-  "auth": { "method": "api_key", "api_key": "your OpenAI API key" },
-  "keyring_manager": false
+  "keyring_manager": false,
+  "effort": "medium",
+  "reasoning_summary": "auto",
+  "verbosity": "medium",
+  "web_search": "disabled",
+  "sub_agents": false,
+  "image_generation": false,
+  "dependencies": []
 }
 ```
 
-- **`model`**, required: the model to run.
-- **`auth`**, required: how Codex signs in. One of:
-  - `{"method": "api_key", "api_key": "…"}`
-  - `{"method": "access_token", "access_token": "…"}`
-  - `{"method": "auth_file", "auth": { …the whole auth.json… }}`
-  - `{"method": "workload_identity", "identity_token": "…",
-    "federation_rule_id": "…", "context": "…"}`, the `context`
-    optional.
-- **`keyring_manager`**, required, `true` or `false`: whether the
-  agent itself may change the credentials in its keyring. See
-  "The keyring" below.
-- **`effort`**: how much effort the model spends reasoning.
+- **`model`**: the model to run, as OpenAI names it.
+- **`keyring_manager`**, `true` or `false`: whether the agent itself
+  may change the credentials in its keyring. See "The keyring" below.
+- **`effort`**: how much effort the model spends reasoning. One of
+  `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`, `ultra`,
+  `persistent`. A model takes the ones it has.
 - **`reasoning_summary`**: how much of its reasoning the model says.
-- **`verbosity`**: how long the model's answers run.
-- **`web_search`**: whether Codex may search the web. Absent is off.
-- **`provider`**: another endpoint than OpenAI's own. It requires the
-  `api_key` method.
+  One of `auto`, `concise`, `detailed`, `none`.
+- **`verbosity`**: how long the model's answers run. One of `low`,
+  `medium`, `high`.
+- **`web_search`**: whether Codex may search the web. One of
+  `disabled`, `cached`, `indexed`, `live`.
+- **`sub_agents`**, `true` or `false`: whether the model may start
+  sub-agents, other Codex agents it hands work to. Their work appears
+  under the call that started them.
+- **`image_generation`**, `true` or `false`: whether the model may
+  make images. Codex offers it only signed in with an access token of
+  a paid ChatGPT plan, and only to a model that takes images in.
+  Signed in with the API key, the model cannot make images.
 - **`dependencies`**: more tools for the agent, each a dependency tool
-  template.
+  template. `[]` for none.
 
-The credential is an argument, so whoever may read the template's
-arguments may read it.
+No credential is an argument.
 
 ## The keyring
 
 Every agent made from this image comes with a keyring: a tool that
-holds one OpenAI API key and any number of Codex access tokens, shared
-by all of them. Its tools set the key, and list, add and delete the
-tokens. None of them shows a credential.
+holds one OpenAI API key and any number of Codex access tokens. All of
+them share it, and sign in from it. Its tools set the key, list, add
+and delete the tokens, and list the runs made on each. None of them
+shows a credential.
 
-`keyring_manager` decides whether the agent itself gets those
-tools. With `false` it has the keyring and cannot change what is in
+**Put a credential in the keyring before the first run.** An agent
+whose keyring holds none cannot run. Whatever has the keyring's tools
+can add one: an agent with `keyring_manager: true`, or anything else
+that declares the keyring, as its own document says how.
+
+`keyring_manager` decides whether the agent itself gets those tools.
+With `false` it signs in from the keyring and cannot change what is in
 it. With `true` it can.
 
 ## Using it
 
 - **One agent is one conversation.** Each message continues it.
-- **It takes text and images.** It takes no audio, no files and no
+- **It takes text, images and audio.** Images may be PNG, JPEG, GIF or
+  WebP. Audio may be WAV, MP3, M4A, WebM or Ogg, up to 50 MB a clip,
+  and is taken only where Codex lists the agent's model as hearing
+  audio; otherwise the message is refused. It takes no files and no
   structured decisions.
-- **A ChatGPT sign-in is kept fresh.** Codex renews it as it goes, and
-  the agent keeps what Codex renewed, so you give the file once.
+- **A message sent while the agent is working joins what it is
+  doing.** The model reads it at its next step, without stopping what
+  it is writing.
+- **Images the model makes come out as images.**
+
+## Several access tokens
+
+Put more than one access token in the keyring and the agents spread
+their runs over them, starting each run on the one with the most usage
+left.
+
+When a credential cannot be used, the agent moves on to the next one,
+and to the API key last, even in the middle of a run. You see a
+notification each time, naming the credential by its kind, its id in
+the keyring and, for a token, its last four characters. When it was
+the last one left to try, that notification is fatal: the run has
+failed.
+
+| notification | what it means |
+|---|---|
+| `"kind": "credential"`, `"problem": "usage"` | That token's plan is out of usage for the agent's model, and is left out until its usage resets; or that credential's account is out of credits or over its spend limit. |
+| `"kind": "credential"`, `"problem": "authorization"` | That token or key was refused. Replace it in the keyring: it is tried again at the start of every run. |
 
 ## What to know before you rely on it
 
 - **Codex's version is fixed by the image.** A newer Codex comes with
   a newer image.
+- **After a switch in the middle of a run, the agent goes on from the
+  conversation as it stands.** The next credential's Codex answers
+  from where the last one stopped, and may repeat the step it was on.
