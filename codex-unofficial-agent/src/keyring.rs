@@ -8,8 +8,6 @@
 //! of each ([`report`]). Both are requests on the keyring's API,
 //! through the daemon.
 
-use std::sync::OnceLock;
-
 use diverge_sdk::container_proxy::inside::Client;
 use diverge_sdk::daemon::endpoints::dependency_tools::api;
 use diverge_sdk::daemon::endpoints::dependency_tools::api::server::response::Frame;
@@ -24,7 +22,7 @@ use futures_util::StreamExt as _;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sha2::{Digest as _, Sha256};
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, OnceCell};
 
 use crate::credentials::usage::Usage;
 use crate::credentials::{Credential, Kind};
@@ -77,7 +75,7 @@ fn dependency(own: &Image) -> Template {
 
 /// The keyring, as the daemon's requests name it, kept at the one
 /// registration.
-static KEYRING: OnceLock<reference::Dependency> = OnceLock::new();
+static KEYRING: OnceCell<reference::Dependency> = OnceCell::const_new();
 
 /// Declare the keyring: the dependency of [`dependency`], and with it
 /// the name the agent asks the daemon for it by, kept for the
@@ -109,9 +107,9 @@ const REPORTS: &str = "/api/reports";
 const MOST: usize = 4 * 1024 * 1024;
 
 /// The proxy beside the program, which the daemon is dialled through.
-fn client() -> &'static Client {
-    static CLIENT: OnceLock<Client> = OnceLock::new();
-    CLIENT.get_or_init(Client::new)
+async fn client() -> &'static Client {
+    static CLIENT: OnceCell<Client> = OnceCell::const_new();
+    CLIENT.get_or_init(|| async { Client::new() }).await
 }
 
 /// The connection to the daemon: dialled on first use, kept, and
@@ -124,7 +122,7 @@ async fn handle() -> Result<Handle, String> {
     if let Some(handle) = held.as_ref() {
         return Ok(handle.clone());
     }
-    let handle = client().daemon().await.map_err(|error| error.to_string())?;
+    let handle = client().await.daemon().await.map_err(|error| error.to_string())?;
     *held = Some(handle.clone());
     Ok(handle)
 }
@@ -134,16 +132,42 @@ async fn forget() {
     *HANDLE.lock().await = None;
 }
 
+/// Why a request on the keyring's API got no answer.
+enum Failed {
+    /// The request never left: no connection could be had, or none was
+    /// sent on the one there was. Why.
+    Unsent(String),
+    /// The request left, and its answer did not come whole. Why.
+    Sent(String),
+}
+
+impl Failed {
+    /// Why, whichever it was.
+    fn why(self) -> String {
+        match self {
+            Failed::Unsent(why) | Failed::Sent(why) => why,
+        }
+    }
+}
+
 /// One request on the keyring's API: a `POST` at `path` with the JSON
 /// `body`, through the daemon, which tells the keyring who asks. What
 /// is returned is the answer's status and its body; or, where the
-/// keyring was not reached at all, why.
-async fn post(path: &str, body: &serde_json::Value) -> Result<(u16, Vec<u8>), String> {
+/// keyring was not reached, why. The rules:
+///
+/// 1. **The connection is kept**, and dialled again by the next request
+///    once anything on it has failed: a failure to send, a lost
+///    answer, or an answer cut short. A connection that fails is not
+///    trusted again.
+/// 2. **The daemon's own refusals** (no keyring, not allowed, no API)
+///    and the keyring's answer, whatever its status, leave the
+///    connection as it is.
+async fn post(path: &str, body: &serde_json::Value) -> Result<(u16, Vec<u8>), Failed> {
     let Some(dependency) = KEYRING.get() else {
-        return Err("the agent is not registered, so it has no keyring yet".to_owned());
+        return Err(Failed::Unsent("the agent is not registered, so it has no keyring yet".to_owned()));
     };
     let body = body.to_string().into_bytes();
-    let handle = handle().await?;
+    let handle = handle().await.map_err(Failed::Unsent)?;
     let request = api::client::request::Frame {
         dependency: dependency.clone(),
         head: Head {
@@ -156,33 +180,59 @@ async fn post(path: &str, body: &serde_json::Value) -> Result<(u16, Vec<u8>), St
     let (mut answers, way) = match api::client::execute::execute(&handle, &request).await {
         Ok(opened) => opened,
         Err(error) => {
-            // The next request dials again.
+            // Rule 1.
             forget().await;
-            return Err(error.to_string());
+            return Err(Failed::Unsent(error.to_string()));
         }
     };
     if way.body(&body).await.is_err() || way.end().await.is_err() {
+        // Rule 1.
         forget().await;
-        return Err("the connection to the daemon was lost".to_owned());
+        return Err(Failed::Sent("the connection to the daemon was lost".to_owned()));
     }
     let status = match answers.next().await {
         Some(Ok(Frame::Head(head))) => head.status,
-        Some(Ok(Frame::NotFound)) => return Err("the daemon finds no keyring of this agent's".to_owned()),
-        Some(Ok(Frame::Forbidden)) => return Err("the agent may not reach its keyring".to_owned()),
-        Some(Ok(Frame::NoApi)) => return Err("the keyring's image declares no API".to_owned()),
-        Some(Ok(Frame::Error(error))) => return Err(error.0.to_string()),
-        Some(Ok(Frame::Body(_))) => return Err("the keyring answered a body before a head".to_owned()),
-        Some(Err(error)) => return Err(error.to_string()),
-        None => return Err("the keyring did not answer".to_owned()),
+        // Rule 2.
+        Some(Ok(Frame::NotFound)) => return Err(Failed::Sent("the daemon finds no keyring of this agent's".to_owned())),
+        Some(Ok(Frame::Forbidden)) => return Err(Failed::Sent("the agent may not reach its keyring".to_owned())),
+        Some(Ok(Frame::NoApi)) => return Err(Failed::Sent("the keyring's image declares no API".to_owned())),
+        Some(Ok(Frame::Error(error))) => return Err(Failed::Sent(error.0.to_string())),
+        // Rule 1.
+        Some(Ok(Frame::Body(_))) => {
+            forget().await;
+            return Err(Failed::Sent("the keyring answered a body before a head".to_owned()));
+        }
+        Some(Err(error)) => {
+            forget().await;
+            return Err(Failed::Sent(error.to_string()));
+        }
+        None => {
+            forget().await;
+            return Err(Failed::Sent("the keyring did not answer".to_owned()));
+        }
     };
     let mut answer: Vec<u8> = Vec::new();
-    while let Some(Ok(Frame::Body(bytes))) = answers.next().await {
-        answer.extend_from_slice(&bytes);
-        if answer.len() > MOST {
-            return Err("the keyring's answer is too long".to_owned());
+    loop {
+        match answers.next().await {
+            Some(Ok(Frame::Body(bytes))) => {
+                answer.extend_from_slice(&bytes);
+                if answer.len() > MOST {
+                    forget().await;
+                    return Err(Failed::Sent("the keyring's answer is too long".to_owned()));
+                }
+            }
+            None => return Ok((status, answer)),
+            // Rule 1.
+            Some(Ok(_)) => {
+                forget().await;
+                return Err(Failed::Sent("the keyring's answer was cut short".to_owned()));
+            }
+            Some(Err(error)) => {
+                forget().await;
+                return Err(Failed::Sent(error.to_string()));
+            }
         }
     }
-    Ok((status, answer))
 }
 
 /// What the keyring answers a run's question with.
@@ -195,8 +245,17 @@ struct Answered {
 /// them: the keyring's to say, from the usage it keeps. Asked at the
 /// start of every run. An empty list is the keyring holding nothing
 /// that will do.
+///
+/// A question that never left, as on a kept connection the daemon has
+/// since closed, is asked once more on a new one: nothing was sent the
+/// first time. One that left is not asked again.
 pub async fn credentials(model: &str) -> Result<Vec<Credential>, String> {
-    let (status, answer) = post(CREDENTIALS, &json!({ "model": model })).await?;
+    let body = json!({ "model": model });
+    let (status, answer) = match post(CREDENTIALS, &body).await {
+        Ok(answered) => answered,
+        Err(Failed::Unsent(_)) => post(CREDENTIALS, &body).await.map_err(Failed::why)?,
+        Err(failed) => return Err(failed.why()),
+    };
     if status != 200 {
         return Err(format!("the keyring refused, {status}: {}", String::from_utf8_lossy(&answer)));
     }
