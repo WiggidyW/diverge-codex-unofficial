@@ -82,19 +82,54 @@ up. The rest was unchanged. None of it has been run against Codex.
   digest of the agent's own image. Every agent of that image declares
   the same keyring, whatever its own template, so they share its
   credentials.
-- **Four tools:** `set_api_key`, `list_access_tokens`,
-  `add_access_token`, `delete_access_token`. None returns a
-  credential: the key is never read back, and a token is listed by
-  its id and its last four characters.
+- **Four tools keep the credentials:** `set_codex_api_key`,
+  `list_codex_access_tokens`, `add_codex_access_token`,
+  `delete_codex_access_token`. None returns a credential: the key is
+  never read back, and a token is listed by its id and its last four
+  characters.
+- **Two more list runs:** `list_codex_access_token_runs` and
+  `list_codex_api_key_runs`, newest first, by `limit` and an optional
+  `before_index`. A run has an index, a time, and a status: `success`,
+  `authorization_failure` or `usage_limited`, a failure also saying
+  whether it was `partial` or up front. A credential's runs go with it
+  for good: deleting a token deletes its runs, and setting the API key
+  deletes the runs of the key it replaces.
+- **A listed token carries its `usage`:** the fraction `used` in the
+  current interval, when that interval ends as `resets_at`, when it
+  was last `reported_at`, and the models it is `exhausted` for. Once
+  `resets_at` has passed, the listing reads `used` 0, `resets_at`
+  null and `exhausted` empty.
+- **Tokens are told apart by their SHA-256**, so the same token added
+  twice is one row, and a token too long for an index entry, as an
+  Agent Identity JWT can be, still fits.
 - **Who is served them.** Every request carries the caller the daemon
   attested. An agent whose image is the Codex agent's is served the
   tools only where its template's `keyring_manager` is `true`,
   which the keyring reads from the daemon. Every other caller is
   served them. So an agent can have the keyring and not be able to
   change what is in it.
-- **The agent does not read the keyring yet.** It still signs in with
-  its own `auth` argument. The keyring's API, which the agent will
-  take its credentials from, is not built.
+- **Its API is how the agent signs in.** Two requests beneath `/api`,
+  which the agent makes through the daemon, and which only an agent
+  of the keyring's image is answered. `keyring_manager` plays no part
+  in them.
+
+  | request | body | answer |
+  |---|---|---|
+  | `POST /api/credentials` | `{"model"}` | `{"credentials": [{"kind", "id", "ending", "credential"}]}`, in the order to try |
+  | `POST /api/reports` | `{"kind", "id", "model", "status", "partial", "usage": {"used", "resets_at"}}` | `204`; `404` where the credential is gone |
+
+  The order is access tokens least used first, equal usage in random
+  order, those exhausted for the model left out, and the API key
+  last. The kinds are `codex_access_token` and `codex_api_key`. A
+  report records a run of the credential, replaces a token's usage
+  where it carries one, and on `usage_limited` adds the model to the
+  token's `exhausted`. Where a token then has no reset still to come,
+  its interval is taken to end in one hour.
+- **What each side declares.** The keyring's image document states
+  `"api": true`. The keyring asks for `get` and `arguments` over the
+  templates of the agents attached to it, to read `keyring_manager`.
+- **The agent does not use the API yet.** It still signs in with its
+  own `auth` argument.
 
 ## Images
 
