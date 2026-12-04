@@ -43,6 +43,9 @@
 //! own: it is chunks, and only chunks.
 
 mod agent;
+// The app-server the run will drive: not wired in yet.
+#[allow(dead_code)]
+mod appserver;
 mod auth;
 mod claim;
 mod config;
