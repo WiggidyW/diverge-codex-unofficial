@@ -67,9 +67,15 @@ RUN apt-get update \
 # dependencies inline is the point — so the guard stands down.
 ENV PIP_BREAK_SYSTEM_PACKAGES=1
 
-# Codex, pinned. The harness's argv and config keys assume this
+# Codex, pinned. The harness's protocol and config keys assume this
 # version's: the README says what to compare when it moves.
 RUN npm install -g @openai/codex@0.173.0
+
+# The native binary the npm package's launcher replaces itself with,
+# linked where the harness starts it directly, so a stopped harness
+# leaves no launcher behind. The build fails if it is not there.
+RUN ln -s "$(find "$(npm root -g)/@openai" -path '*/vendor/*/bin/codex' -type f | head -n 1)" /usr/local/bin/codex-native \
+    && test -x /usr/local/bin/codex-native
 
 # Codex is Apache-2.0: its license and its notice go with it.
 COPY third_party/codex /usr/share/doc/codex
