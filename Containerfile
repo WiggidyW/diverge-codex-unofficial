@@ -25,7 +25,7 @@
 # as new as the builder's.
 #
 # Digests pinned from Docker Hub on 2026-08-29 (the same two cc uses);
-# Codex's version from the npm registry on 2026-09-09. Bump
+# Codex's version from the npm registry on 2026-12-03. Bump
 # deliberately.
 
 FROM docker.io/library/rust:1.98.0@sha256:271849e998ffce5776454bbf98c5dc21baafc854ff8e566197908d3aca9a81e8 AS build
@@ -66,7 +66,10 @@ ENV PIP_BREAK_SYSTEM_PACKAGES=1
 
 # Codex, pinned. The harness's argv and config keys assume this
 # version's; a bump here is a bump of HARNESS.md's facts.
-RUN npm install -g @openai/codex@0.153.4
+RUN npm install -g @openai/codex@0.173.0
+
+# Codex is Apache-2.0: its license and its notice go with it.
+COPY third_party/codex /usr/share/doc/codex
 
 COPY --from=build /build/target/release/codex-unofficial-agent /usr/local/bin/codex-unofficial-agent
 

@@ -36,7 +36,7 @@ template's arguments may read it.
 
 ## How it works
 
-- **Codex is in the image**, pinned in the `Containerfile`. A starting
+- **Codex is in the image**, pinned at 0.173.0 in the `Containerfile`, with its license and notice. A starting
   container needs no registry.
 - **One `codex exec` per turn**, on a resumed thread.
 - **One agent, one conversation.** The conversation is kept in the
