@@ -61,10 +61,15 @@ pub struct Launched {
 ///    told otherwise: one for the container's life, shared by the
 ///    app-servers that run one after another, and rebuilt from the
 ///    conversation's files by the first after the container starts.
+/// 5. **A `config.toml` Codex does not read stops it from starting**
+///    (`--strict-config`), where Codex would otherwise run on its own
+///    defaults and say so only in a warning
+///    (`app-server/src/lib.rs:584-604`): approval, sub-agents, apps
+///    and the rest would not be what the agent states.
 pub async fn launch(agent: &Agent, credential: &Credential, thread: &Thread) -> Result<Launched, String> {
     let mut command = Command::new(server::PROGRAM);
-    // Rule 4: no SQLite directory named.
-    command.arg("app-server").current_dir("/").env("CODEX_HOME", CODEX_HOME);
+    // Rule 4: no SQLite directory named. Rule 5.
+    command.arg("app-server").arg("--strict-config").current_dir("/").env("CODEX_HOME", CODEX_HOME);
     // Rule 1.
     credential.give(&mut command);
     let (connection, events, process) = server::spawn(command).map_err(|error| format!("codex could not be started: {error}"))?;
