@@ -65,7 +65,7 @@ RUN apt-get update \
 ENV PIP_BREAK_SYSTEM_PACKAGES=1
 
 # Codex, pinned. The harness's argv and config keys assume this
-# version's; a bump here is a bump of HARNESS.md's facts.
+# version's: the README says what to compare when it moves.
 RUN npm install -g @openai/codex@0.173.0
 
 # Codex is Apache-2.0: its license and its notice go with it.

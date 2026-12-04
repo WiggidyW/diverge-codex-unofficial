@@ -46,7 +46,24 @@ template's arguments may read it.
   container, finds the refreshed sign-in.
 - **Chat only.** It takes text and images, and no structured decisions.
 
-[HARNESS.md](HARNESS.md) has the harness's settled decisions.
+## Codex's version
+
+The image pins one version of Codex, in the `Containerfile`. The
+harness depends on four things of Codex's, which are what to compare
+in Codex's source when the pin moves:
+
+- **The `--json` events** (`codex-rs/exec/src/exec_events.rs`), which
+  `src/response/` reads.
+- **The `codex exec` options** the harness passes
+  (`src/run/process.rs`).
+- **The `config.toml` keys** it writes (`src/config.rs`).
+- **How Codex signs in** (`src/auth.rs`): the variables it reads, and
+  `auth.json`.
+
+At 0.173.0 these were compared with 0.153.4, which the harness was
+written against. The events gained one optional field, the web
+search's `results`, and the effort levels gained four; both are taken
+up. The rest was unchanged. None of it has been run against Codex.
 
 ## Image
 

@@ -18,8 +18,7 @@
 //! agent, `codex exec --json` spawned per turn and its events
 //! converted into chunks, the thread resumed across turns and runs,
 //! its rollouts the continuation in the caller's database, reached
-//! through the proxy's loopback pgwire. The settled decisions are
-//! `HARNESS.md`.
+//! through the proxy's loopback pgwire.
 //!
 //! # Nothing of the proxy's before a request
 //!
