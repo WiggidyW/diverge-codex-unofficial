@@ -170,7 +170,7 @@ pin closes the union; the one open tail is the source's own
 ## The image (see also the Containerfile header)
 
 `debian:sid` by digest, cc's; node and npm, python, git, curl. Codex
-is PRE-INSTALLED at build — `npm install -g @openai/codex@0.153.4` —
+is PRE-INSTALLED at build — `npm install -g @openai/codex@0.173.0` —
 because it is Apache-2.0 and nothing forbids shipping it; the pin
 lives in the Containerfile and nowhere else. The container proxy is
 NOT in the image: the host injects it at runtime, and it may not be
@@ -323,3 +323,31 @@ alone, and a refusal names a member.
    but the bill is only right if one of them is what happens.
 9. `mcp_servers.diverge` with a bare `url` connecting to the proxy's
    inside port and the model calling the caller's tools through it.
+
+## Codex 0.173.0 (2026-12-03)
+
+The image's pin moved from 0.153.4 to 0.173.0. What the harness
+depends on was compared between the two tags of Codex's source, and
+again against the harness; nothing has been run at either.
+
+- **The `--json` events** (`exec_events.rs`): one change, the
+  `web_search` item's optional `results`. It is read, and said as a
+  second part of the search's tool response.
+- **The exec flags** the harness passes (`--json`,
+  `--dangerously-bypass-approvals-and-sandbox`,
+  `--skip-git-repo-check`, `-i`, `resume <id>`, the prompt on stdin):
+  all there. New ones (`--remote`, `--trust`, `--cyber-access-program`,
+  a worktree option) are not used.
+- **The config keys** the harness writes (`model`,
+  `model_reasoning_effort`, `model_reasoning_summary`,
+  `model_verbosity`, `web_search`, `hide_agent_reasoning`,
+  `model_provider`, `model_providers` with `name`, `base_url`,
+  `env_key`, `wire_api`, and `mcp_servers` with `url`): all there.
+- **The effort rungs** grew: `none`, `max`, `ultra` and `persistent`
+  beside the five. The agent's `effort` takes all nine.
+- **The credentials** (`CODEX_API_KEY`, `CODEX_ACCESS_TOKEN`,
+  `auth.json` under `CODEX_HOME`, the three workload identity
+  variables): unchanged.
+- **Rollouts** may now be compressed, as `.zst`, once a week old. The
+  harvest takes a thread's files by the thread id in their names and
+  as bytes, so a compressed one is kept and restored as it is.

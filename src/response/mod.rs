@@ -7,7 +7,8 @@
 //! to a file only with `-o`, and even a serialization failure is
 //! written as an `error` event. These are those events, typed from
 //! the source's own definitions: `codex-rs/exec/src/exec_events.rs`
-//! at tag `rust-v0.153.4`, the version the image pins, with what the
+//! at tag `rust-v0.153.4`, and compared again at `rust-v0.173.0`, the
+//! version the image pins, with what the
 //! JSONL event processor does with each recorded on the type.
 //! Deserialize-only, but for the items the converter re-emits as a
 //! notification's JSON (the todo list, a collab call, a file change,

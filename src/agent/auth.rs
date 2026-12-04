@@ -13,7 +13,7 @@ use serde_json::{Map, Value};
 /// Each method carries its credential as a member of its own: an
 /// argument like any other, held from registration for the
 /// container's life. The four are Codex's own ways in, as its source
-/// has them (`rust-v0.163.0`, against the pinned `0.153.4`), and
+/// has them (`rust-v0.163.0`, and again at the pinned `0.173.0`), and
 /// nothing the run does with them is invented: a variable Codex
 /// reads, or a file at the path Codex reads. No credential is empty:
 /// the registration refuses one that is, naming the member and never
