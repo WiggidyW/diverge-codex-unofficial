@@ -35,10 +35,18 @@ pub struct Server {
     state: Arc<State>,
 }
 
+impl Server {
+    /// The state, which the API's routes share with the tools.
+    pub fn state(&self) -> Arc<State> {
+        Arc::clone(&self.state)
+    }
+}
+
 /// The instructions a caller's MCP client is handed on connecting.
 const INSTRUCTIONS: &str = "The keyring holds the credentials the Codex agents sign in with: one OpenAI API key, and any \
-number of Codex access tokens. `set_api_key` sets the key. `list_access_tokens`, `add_access_token` and `delete_access_token` \
-keep the tokens. No tool returns a credential.";
+number of Codex access tokens. `set_codex_api_key` sets the key. `list_codex_access_tokens`, `add_codex_access_token` and `delete_codex_access_token` \
+keep the tokens. `list_codex_access_token_runs` and `list_codex_api_key_runs` list the runs made on a credential. No \
+tool returns a credential.";
 
 /// A tool, its input schema the JSON Schema of `P`.
 fn tool<P: JsonSchema>(name: &'static str, description: &'static str) -> Tool {
@@ -49,10 +57,12 @@ fn tool<P: JsonSchema>(name: &'static str, description: &'static str) -> Tool {
 /// The keyring's tools.
 fn all() -> Vec<Tool> {
     vec![
-        tool::<tools::SetApiKey>(tools::SET_API_KEY, tools::SET_API_KEY_DESCRIPTION),
-        tool::<tools::ListAccessTokens>(tools::LIST_ACCESS_TOKENS, tools::LIST_ACCESS_TOKENS_DESCRIPTION),
-        tool::<tools::AddAccessToken>(tools::ADD_ACCESS_TOKEN, tools::ADD_ACCESS_TOKEN_DESCRIPTION),
-        tool::<tools::DeleteAccessToken>(tools::DELETE_ACCESS_TOKEN, tools::DELETE_ACCESS_TOKEN_DESCRIPTION),
+        tool::<tools::SetCodexApiKey>(tools::SET_CODEX_API_KEY, tools::SET_CODEX_API_KEY_DESCRIPTION),
+        tool::<tools::ListCodexAccessTokens>(tools::LIST_CODEX_ACCESS_TOKENS, tools::LIST_CODEX_ACCESS_TOKENS_DESCRIPTION),
+        tool::<tools::AddCodexAccessToken>(tools::ADD_CODEX_ACCESS_TOKEN, tools::ADD_CODEX_ACCESS_TOKEN_DESCRIPTION),
+        tool::<tools::DeleteCodexAccessToken>(tools::DELETE_CODEX_ACCESS_TOKEN, tools::DELETE_CODEX_ACCESS_TOKEN_DESCRIPTION),
+        tool::<tools::ListCodexAccessTokenRuns>(tools::LIST_CODEX_ACCESS_TOKEN_RUNS, tools::LIST_CODEX_ACCESS_TOKEN_RUNS_DESCRIPTION),
+        tool::<tools::ListCodexApiKeyRuns>(tools::LIST_CODEX_API_KEY_RUNS, tools::LIST_CODEX_API_KEY_RUNS_DESCRIPTION),
     ]
 }
 
@@ -70,13 +80,15 @@ fn structured<T: serde::Serialize>(answer: T) -> Result<Value, Failure> {
 async fn call(state: &State, request: CallToolRequestParams) -> Result<Value, Failure> {
     let name = request.name.to_string();
     match name.as_str() {
-        tools::SET_API_KEY => structured(tools::set_api_key(state, parameters(request)?).await?),
-        tools::LIST_ACCESS_TOKENS => {
-            let tools::ListAccessTokens {} = parameters(request)?;
-            structured(tools::list_access_tokens(state).await?)
+        tools::SET_CODEX_API_KEY => structured(tools::set_codex_api_key(state, parameters(request)?).await?),
+        tools::LIST_CODEX_ACCESS_TOKENS => {
+            let tools::ListCodexAccessTokens {} = parameters(request)?;
+            structured(tools::list_codex_access_tokens(state).await?)
         }
-        tools::ADD_ACCESS_TOKEN => structured(tools::add_access_token(state, parameters(request)?).await?),
-        tools::DELETE_ACCESS_TOKEN => structured(tools::delete_access_token(state, parameters(request)?).await?),
+        tools::ADD_CODEX_ACCESS_TOKEN => structured(tools::add_codex_access_token(state, parameters(request)?).await?),
+        tools::DELETE_CODEX_ACCESS_TOKEN => structured(tools::delete_codex_access_token(state, parameters(request)?).await?),
+        tools::LIST_CODEX_ACCESS_TOKEN_RUNS => structured(tools::list_codex_access_token_runs(state, parameters(request)?).await?),
+        tools::LIST_CODEX_API_KEY_RUNS => structured(tools::list_codex_api_key_runs(state, parameters(request)?).await?),
         other => Err(Failure::Parameters(format!("the keyring has no tool named {other}"))),
     }
 }

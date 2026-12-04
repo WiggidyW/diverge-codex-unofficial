@@ -30,6 +30,8 @@ rmcp = { version = "3.11.0", default-features = false, features = ["server", "tr
 schemars = { version = "1.2.3" }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "1.0.154", features = ["preserve_order"] }
+# What an access token is told apart by in the store.
+sha2 = "0.11.1"
 # The credentials' store: the tool's template database, through the
 # proxy's loopback pgwire.
 sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "tls-rustls", "postgres"] }

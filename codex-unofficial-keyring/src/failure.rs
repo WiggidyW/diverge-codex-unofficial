@@ -27,7 +27,7 @@ impl fmt::Display for Failure {
             Failure::Daemon(why) => write!(f, "the daemon could not be reached: {why}"),
             Failure::Store(why) => write!(f, "the credentials could not be read or written: {why}"),
             Failure::Empty(member) => write!(f, "`{member}` is empty, and a credential is not"),
-            Failure::NoToken(id) => write!(f, "no access token has the id {id}: `list_access_tokens` lists the ones there are"),
+            Failure::NoToken(id) => write!(f, "no access token has the id {id}: `list_codex_access_tokens` lists the ones there are"),
             Failure::Ended(why) => write!(f, "the call ended before it answered: {why}"),
         }
     }
