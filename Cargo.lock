@@ -374,6 +374,7 @@ version = "1.0.0"
 dependencies = [
  "async-stream",
  "axum",
+ "base64 0.22.1",
  "diverge-sdk",
  "futures-util",
  "rmcp",

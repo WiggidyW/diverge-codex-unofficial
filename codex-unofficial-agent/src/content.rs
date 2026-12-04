@@ -1,174 +1,148 @@
 //! What this agent makes of a message's content blocks.
 //!
-//! A message is MCP content — text, an image, audio, an embedded
-//! resource, a link to one — and this harness takes text on stdin and images by file, `codex exec -i`; audio and a binary resource that is not an image it cannot. A block
-//! it cannot take refuses the WHOLE message, at `/run` before the
-//! loop starts and at `/enqueue` before the message is queued, so
-//! its fate is the error and nothing is silently reduced to its
-//! text. [`check`] is that judgment; [`render`] is the text and the image files a checked message becomes.
+//! A message is MCP content (text, an image, audio, an embedded
+//! resource, a link to one), and Codex takes text, images and audio,
+//! each as an input item of its own: images and audio as `data:` URLs.
+//! A block it cannot take refuses the WHOLE message, at `/run` before
+//! the run starts and at `/enqueue` before the message is taken, so
+//! nothing is silently reduced to its text. [`check`] is that judgment;
+//! [`input`] is what a checked message becomes. Whether the model hears
+//! the audio is the run's to judge, since only Codex's catalog says.
 
-use futures_util::future;
 use rmcp::model::{ContentBlock, ResourceContents};
-use serde_json::Value;
+use serde_json::{Value, json};
 
-/// The refusal for a block this agent cannot take.
-fn unsupported(kind: &str) -> Value {
-    serde_json::json!({
-        "kind": "content",
-        "error": format!("{kind} content is not supported by this agent"),
-    })
+/// The image types Codex reads (`utils/image/src/lib.rs`).
+const IMAGES: [&str; 4] = ["image/png", "image/jpeg", "image/gif", "image/webp"];
+
+/// The audio types Codex reads, with the names it takes for them
+/// (`utils/audio/src/lib.rs:129-150`).
+const AUDIO: [&str; 11] = [
+    "audio/wav",
+    "audio/x-wav",
+    "audio/wave",
+    "audio/vnd.wave",
+    "audio/mpeg",
+    "audio/mp3",
+    "audio/mp4",
+    "audio/m4a",
+    "audio/x-m4a",
+    "audio/webm",
+    "audio/ogg",
+];
+
+/// The most audio Codex takes in one clip, decoded
+/// (`protocol/src/models.rs:1921-1924`).
+const MOST_AUDIO: usize = 50 * 1024 * 1024;
+
+/// The most characters of text Codex takes in one message
+/// (`protocol/src/user_input.rs:11`).
+const MOST_TEXT: usize = 1 << 20;
+
+/// A refusal of a message.
+fn refused(error: String) -> Value {
+    json!({ "kind": "content", "error": error })
 }
 
-/// The refusal for a message with nothing in it.
-fn empty() -> Value {
-    serde_json::json!({
-        "kind": "content",
-        "error": "a message needs content",
-    })
-}
-
-/// A resource link, as the one line of text it can be.
-fn link(name: &str, uri: &str) -> String {
-    format!("{name} <{uri}>")
-}
-
-use std::path::{Path, PathBuf};
-
-/// Refuse a message this agent cannot take whole: one with no block,
-/// or one with audio, a binary resource that is not an image, or a
-/// block this crate does not know.
+/// Refuse a message this agent cannot take whole: one with no block, or
+/// one with an image or audio of a type Codex does not read, audio too
+/// long, a binary resource that is neither, or a block this crate does
+/// not know.
 pub fn check(content: &[ContentBlock]) -> Result<(), Value> {
     if content.is_empty() {
-        return Err(empty());
+        return Err(refused("a message needs content".to_owned()));
     }
     for block in content {
         match block {
-            ContentBlock::Text(_) | ContentBlock::Image(_) | ContentBlock::ResourceLink(_) => {}
-            ContentBlock::Audio(_) => return Err(unsupported("audio")),
+            ContentBlock::Text(_) | ContentBlock::ResourceLink(_) => {}
+            ContentBlock::Image(image) => image_type(&image.mime_type)?,
+            ContentBlock::Audio(audio) => audio_clip(&audio.mime_type, &audio.data)?,
             ContentBlock::Resource(embedded) => match &embedded.resource {
                 ResourceContents::TextResourceContents { .. } => {}
-                ResourceContents::BlobResourceContents { mime_type, .. } => {
-                    if !mime_type.as_deref().is_some_and(|mime| mime.starts_with("image/")) {
-                        return Err(unsupported("binary resource"));
-                    }
-                }
-                _ => return Err(unsupported("unknown resource")),
+                ResourceContents::BlobResourceContents { mime_type, blob, .. } => match mime_type.as_deref() {
+                    Some(mime) if mime.starts_with("image/") => image_type(mime)?,
+                    Some(mime) if mime.starts_with("audio/") => audio_clip(mime, blob)?,
+                    _ => return Err(refused("binary resource content is not supported by this agent".to_owned())),
+                },
+                _ => return Err(refused("unknown resource content is not supported by this agent".to_owned())),
             },
-            _ => return Err(unsupported("unknown")),
+            _ => return Err(refused("unknown content is not supported by this agent".to_owned())),
         }
     }
     Ok(())
 }
 
-/// One image of a message, written to disk for `-i`.
-pub struct Image {
-    /// The file's name, its extension from the image's type.
-    pub name: String,
-    /// The bytes, as the block carried them: base64.
-    pub base64: String,
+/// An image's type, refused where Codex does not read it.
+fn image_type(mime: &str) -> Result<(), Value> {
+    if IMAGES.contains(&mime) {
+        return Ok(());
+    }
+    Err(refused(format!("images of type {mime} are not supported: PNG, JPEG, GIF and WebP are")))
 }
 
-/// A checked message as one turn's input: the text — every text
-/// block and every link, joined by blank lines — and the images, in
-/// order, for the files `-i` names. A message that reaches here was
-/// checked.
-pub fn render(content: &[ContentBlock]) -> (String, Vec<Image>) {
-    let mut texts = Vec::new();
-    let mut images = Vec::new();
-    for block in content {
-        match block {
-            ContentBlock::Text(text) => texts.push(text.text.clone()),
-            ContentBlock::ResourceLink(resource) => texts.push(link(&resource.name, &resource.uri)),
-            ContentBlock::Image(image) => images.push(Image {
-                name: format!("{}.{}", uuid::Uuid::new_v4(), extension(&image.mime_type)),
-                base64: image.data.clone(),
-            }),
+/// An audio clip, refused where Codex does not read its type or it is
+/// too long.
+fn audio_clip(mime: &str, base64: &str) -> Result<(), Value> {
+    if !AUDIO.contains(&mime) {
+        return Err(refused(format!("audio of type {mime} is not supported: WAV, MP3, M4A, WebM and Ogg are")));
+    }
+    if base64.len() / 4 * 3 > MOST_AUDIO {
+        return Err(refused(format!("an audio clip is over {MOST_AUDIO} bytes")));
+    }
+    Ok(())
+}
+
+/// Whether a checked message has audio.
+pub fn audio(content: &[ContentBlock]) -> bool {
+    content.iter().any(|block| match block {
+        ContentBlock::Audio(_) => true,
+        ContentBlock::Resource(embedded) => {
+            matches!(&embedded.resource, ResourceContents::BlobResourceContents { mime_type: Some(mime), .. } if mime.starts_with("audio/"))
+        }
+        _ => false,
+    })
+}
+
+/// A checked message as Codex's input: each block an item of its own,
+/// in order. Text and a resource's text are text; a link is one line of
+/// text; an image and audio are `data:` URLs.
+pub fn input(content: &[ContentBlock]) -> Vec<Value> {
+    content
+        .iter()
+        .filter_map(|block| match block {
+            ContentBlock::Text(text) => Some(text_item(&text.text)),
+            ContentBlock::ResourceLink(resource) => Some(text_item(&format!("{} <{}>", resource.name, resource.uri))),
+            ContentBlock::Image(image) => Some(url_item("image", &image.mime_type, &image.data)),
+            ContentBlock::Audio(audio) => Some(url_item("audio", &audio.mime_type, &audio.data)),
             ContentBlock::Resource(embedded) => match &embedded.resource {
-                ResourceContents::TextResourceContents { text, .. } => texts.push(text.clone()),
-                ResourceContents::BlobResourceContents { blob, mime_type, .. } => images.push(Image {
-                    name: format!("{}.{}", uuid::Uuid::new_v4(), extension(mime_type.as_deref().unwrap_or(""))),
-                    base64: blob.clone(),
-                }),
-                _ => {}
+                ResourceContents::TextResourceContents { text, .. } => Some(text_item(text)),
+                ResourceContents::BlobResourceContents { blob, mime_type: Some(mime), .. } if mime.starts_with("audio/") => {
+                    Some(url_item("audio", mime, blob))
+                }
+                ResourceContents::BlobResourceContents { blob, mime_type: Some(mime), .. } => Some(url_item("image", mime, blob)),
+                _ => None,
             },
-            _ => {}
-        }
-    }
-    (texts.join("\n\n"), images)
-}
-
-/// The file extension Codex reads an image's type from.
-fn extension(mime: &str) -> &'static str {
-    match mime {
-        "image/jpeg" => "jpg",
-        "image/gif" => "gif",
-        "image/webp" => "webp",
-        _ => "png",
-    }
-}
-
-/// Where a turn's images are written: one directory per process,
-/// under the system's temporary directory.
-pub fn directory() -> PathBuf {
-    std::env::temp_dir().join("diverge-codex-images")
-}
-
-/// Write a turn's images, every file beside every other, and hand
-/// back their paths in the message's order; the files are the turn's,
-/// removed by [`remove`] when it ends. One image that will not write
-/// fails the turn; the files already written are the turn's to
-/// remove all the same.
-pub async fn write(images: &[Image]) -> std::io::Result<Vec<PathBuf>> {
-    let directory = directory();
-    tokio::fs::create_dir_all(&directory).await?;
-    future::try_join_all(images.iter().map(|image| write_one(&directory, image))).await
-}
-
-/// One image to its file.
-async fn write_one(directory: &Path, image: &Image) -> std::io::Result<PathBuf> {
-    let bytes = base64_decode(&image.base64)?;
-    let path = directory.join(&image.name);
-    tokio::fs::write(&path, bytes).await?;
-    Ok(path)
-}
-
-/// Remove a turn's images, every file beside every other. A file
-/// that is already gone is not an error worth reporting: nothing
-/// reads it again.
-pub async fn remove(paths: &[PathBuf]) {
-    future::join_all(paths.iter().map(tokio::fs::remove_file)).await;
-}
-
-/// Base64, decoded by hand: the standard alphabet with padding, as
-/// MCP carries bytes, and no dependency for forty lines.
-fn base64_decode(text: &str) -> std::io::Result<Vec<u8>> {
-    fn value(byte: u8) -> Option<u32> {
-        match byte {
-            b'A'..=b'Z' => Some((byte - b'A') as u32),
-            b'a'..=b'z' => Some((byte - b'a') as u32 + 26),
-            b'0'..=b'9' => Some((byte - b'0') as u32 + 52),
-            b'+' | b'-' => Some(62),
-            b'/' | b'_' => Some(63),
             _ => None,
-        }
+        })
+        .collect()
+}
+
+/// Refuse a message whose text is longer than Codex takes: every text
+/// item of `input` counted together.
+pub fn length(input: &[Value]) -> Result<(), Value> {
+    let characters: usize = input.iter().filter_map(|item| item.get("text").and_then(Value::as_str)).map(|text| text.chars().count()).sum();
+    if characters > MOST_TEXT {
+        return Err(refused(format!("a message's text is {characters} characters, and Codex takes at most {MOST_TEXT}")));
     }
-    let mut out = Vec::with_capacity(text.len() / 4 * 3);
-    let mut buffer = 0u32;
-    let mut bits = 0u32;
-    for byte in text.bytes() {
-        if byte == b'=' || byte == b'\n' || byte == b'\r' {
-            continue;
-        }
-        let Some(value) = value(byte) else {
-            return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "the image is not base64"));
-        };
-        buffer = (buffer << 6) | value;
-        bits += 6;
-        if bits >= 8 {
-            bits -= 8;
-            out.push((buffer >> bits) as u8);
-            buffer &= (1 << bits) - 1;
-        }
-    }
-    Ok(out)
+    Ok(())
+}
+
+/// One text item.
+fn text_item(text: &str) -> Value {
+    json!({ "type": "text", "text": text })
+}
+
+/// One image or audio item, by its `data:` URL.
+fn url_item(kind: &str, mime: &str, base64: &str) -> Value {
+    json!({ "type": kind, "url": format!("data:{mime};base64,{base64}") })
 }

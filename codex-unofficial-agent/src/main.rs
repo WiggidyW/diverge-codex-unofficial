@@ -1,72 +1,49 @@
 //! The `codex` agent, as a container.
 //!
-//! The program an agent container runs for a Codex (OpenAI Codex
-//! CLI) agent: an HTTP server on the container's loopback, at the
-//! port the SDK's [`diverge_sdk::container_proxy::inside::port()`] names, that the
-//! proxy beside it forwards the provider's asks to. `POST /run` runs
-//! a loop — one at a time, the lock held until the run is settled,
-//! so a run after the first resumes the same thread and a run beside
-//! it is refused — and streams its chunks back as server-sent
-//! events; `POST /enqueue` is the running loop's queue, answered at
-//! once and taken at each turn's end; `--schema`, the program's one
-//! argument, prints the JSON Schema of the agent value this image
-//! accepts (see [`main`]); `POST /register` is that value, told once
-//! for the container's life before any run — a run before it is
-//! refused — answered with the agent's dependencies. The run itself
-//! is [`exec::run`]: the login made from the agent's method and its
-//! credential, `config.toml` rendered from the
-//! agent, `codex exec --json` spawned per turn and its events
-//! converted into chunks, the thread resumed across turns and runs,
-//! its rollouts the continuation in the caller's database, reached
-//! through the proxy's loopback pgwire.
+//! The program an agent container runs for a Codex (OpenAI Codex CLI)
+//! agent: an HTTP server on the container's loopback, at the port the
+//! SDK's [`diverge_sdk::container_proxy::inside::port()`] names, that
+//! the proxy beside it forwards the provider's asks to. `POST /run`
+//! runs a loop, one at a time, the lock held until the run is settled,
+//! so a run after the first resumes the same thread and a run beside it
+//! is refused, and streams its chunks back as server-sent events;
+//! `POST /enqueue` hands the running loop a message, answered at once;
+//! `--schema`, the program's one argument, prints the JSON Schema of
+//! the agent value this image accepts (see [`main`]); `POST /register`
+//! is that value, told once for the container's life before any run,
+//! answered with the agent's dependencies and the grant to reach its
+//! keyring. The run itself is [`run`]: Codex's app-server, signed in
+//! with a credential the keyring hands it, on the conversation's
+//! thread, whose rollouts are the continuation in the agent's
+//! database, reached through the proxy's loopback pgwire.
 //!
 //! # Nothing of the proxy's before a request
 //!
 //! The proxy is not part of this image: the host injects it at
-//! runtime, and it may not be up at all until a request comes. So
-//! the server binds and waits, and the first thing to touch the
-//! proxy is `POST /run` itself: the database, then Codex's own MCP
-//! client. Making the [`Client`] is no I/O.
+//! runtime, and it may not be up at all until a request comes. So the
+//! server binds and waits, and the first thing to touch the proxy is
+//! `POST /register` or `POST /run` itself. Making the [`Client`] is no
+//! I/O.
 //!
 //! # What is an error, and what is not
 //!
-//! Anything that fails before the run has said a single thing is a
-//! real error — a non-`2xx`, with a JSON reason, and no stream: a
-//! run beside one streaming, an agent value that is not a Codex
-//! agent, an empty prompt, a database that will not answer, a kept
-//! login that will not read, a config that will not write, a continuation
-//! that will not restore, a process that will not start or dies
-//! before its first event, and the first item of the stream itself,
-//! which is pulled before the response is decided. A failure AFTER
-//! output is a fatal `notification` chunk, the run's own last words,
-//! then the stream's end. The stream never carries an error of its
-//! own: it is chunks, and only chunks.
+//! Anything that fails before the run has said a single thing is a real
+//! error: a non-`2xx`, with a JSON reason, and no stream. A failure on
+//! the stream is held: a later chunk proves the run outlived it, and it
+//! is said as a non-fatal `notification`; the one the stream ends on is
+//! the run's death, said as the fatal last chunk. The stream never
+//! carries an error of its own: it is chunks, and only chunks.
 
 mod agent;
-// The app-server the run will drive: not wired in yet.
-#[allow(dead_code)]
 mod appserver;
-mod auth;
 mod claim;
 mod config;
 mod content;
 mod continuation;
-mod exec;
-// The credentials, and their usage: read by the run once it is wired
-// in.
-#[allow(dead_code)]
 mod credentials;
-// The keyring's API: asked by the run once it is wired in.
-#[allow(dead_code)]
 mod keyring;
-mod login;
-mod queue;
 mod registration;
-// The response module carries `codex exec --json`'s COMPLETE event
-// vocabulary, which is more than the conversion consumes — a field
-// parsed and never read is the completeness, not dead code.
-#[allow(dead_code)]
-mod response;
+mod run;
 
 use std::convert::Infallible;
 use std::io::Write as _;
@@ -82,11 +59,11 @@ use diverge_sdk::container_proxy::inside::register::response::Response;
 use diverge_sdk::provider::endpoints::containers::agents::run::server::response::AgenticLoopChunk;
 use futures_util::{Stream, StreamExt as _};
 use serde_json::Value;
+use sqlx::PgPool;
 
 use crate::agent::Agent;
 use crate::claim::Claim;
-use crate::queue::{Closed, QUEUE};
-use crate::exec::notification;
+use crate::run::notification;
 
 /// A refusal: the status, and a JSON reason.
 type Refusal = (StatusCode, Json<Value>);
@@ -170,20 +147,29 @@ async fn serve() {
 
 /// `POST /run`: the run.
 ///
-/// Refused, in order, for what is knowable before the stream: a run
-/// before the agent is registered (`409`); a run beside one streaming
-/// (`409` — the [`Claim`], released on every refusal below and
-/// otherwise by the run's settlement; a request that lands while a
-/// settlement is still running waits for it and is never refused);
-/// an empty prompt (`400` — a turn needs one); a database that will
-/// not answer (`500`); and the run's FIRST item, pulled before the
-/// response is decided — the run's one `Err` is the request's own
-/// failure (`500`, in its own words), and a run with nothing to say
-/// is `empty_run`. The queue is opened for this run right behind the
-/// claim; every refusal before the run exists closes it again, so an
-/// `/enqueue` meant for a run that will never look is refused `409`
-/// `closed`, and the proxy keeps the batch for the next `/run`. Then
-/// the stream: the first chunk, then every chunk as it comes.
+/// Refused, in order, for what is knowable before the stream: a
+/// structured decision (`400`); a run before the agent is registered
+/// (`409`); a run beside one streaming (`409`: the [`Claim`], released
+/// on every refusal below and otherwise by the run's settlement; a
+/// request that lands while a settlement is still running waits for it
+/// and is never refused); no message, or content this agent cannot
+/// take (`400`); a database that will not answer, or a continuation
+/// that will not restore (`500`); a config that will not write
+/// (`500`); a keyring that will not answer, or holds nothing to try
+/// (`500`); an app-server that will not start, sign in, or take up the
+/// conversation (`500`); audio for a model that does not hear it, or a
+/// message Codex refuses (`400`); and the run's FIRST item, pulled
+/// before the response is decided. The run opens right behind the
+/// claim, so a message enqueued from then on is held for it; every
+/// refusal closes it again.
+///
+/// Then the stream, relayed by the rule FATALITY IS FINALITY: an error
+/// is held, a later chunk flushes it as a non-fatal notification, and
+/// the last one held when the stream ends is the fatal last chunk.
+/// When the stream ends cleanly, or fatally after the model had spoken
+/// (on any thread), the conversation's files are harvested into the
+/// agent's database; a harvest that cannot happen is a fatal
+/// notification.
 async fn run(
     State(client): State<Arc<Client>>,
     Json(request): Json<diverge_sdk::container_proxy::inside::agent::run::request::Request>,
@@ -221,23 +207,14 @@ async fn run(
             })),
         ));
     };
-    let generation = QUEUE.open().await;
-
-    if let Some(error) = request.messages.iter().find_map(|message| content::check(&message.content).err()) {
-        return Err(refuse(generation, StatusCode::BAD_REQUEST, error).await);
-    }
+    run::open().await;
     if request.messages.is_empty() {
-        return Err(refuse(
-            generation,
-            StatusCode::BAD_REQUEST,
-            serde_json::json!({
-                "kind": "content",
-                "error": "a run needs a message",
-            }),
-        )
-        .await);
+        return Err(refuse(StatusCode::BAD_REQUEST, serde_json::json!({ "kind": "content", "error": "a run needs a message" })).await);
     }
-
+    let (input, audio) = match batch(&request.messages) {
+        Ok(batch) => batch,
+        Err(error) => return Err(refuse(StatusCode::BAD_REQUEST, error).await),
+    };
     let pool = match sqlx::postgres::PgPoolOptions::new()
         .max_connections(1)
         .connect(&client.postgres_url(diverge_sdk::container_proxy::inside::Database::Instance))
@@ -245,31 +222,51 @@ async fn run(
     {
         Ok(pool) => pool,
         Err(error) => {
-            return Err(refuse(
-                generation,
-                StatusCode::INTERNAL_SERVER_ERROR,
-                serde_json::json!({
-                    "kind": "continuation",
-                    "error": error.to_string(),
-                }),
-            )
-            .await);
+            return Err(refuse(StatusCode::INTERNAL_SERVER_ERROR, serde_json::json!({ "kind": "continuation", "error": error.to_string() })).await);
         }
     };
-
-    let mut items = Box::pin(exec::run(
-        pool,
-        agent,
-        request.messages,
-        generation,
-        claim,
-    ));
-
-    // The first item decides. Pulled here, before the status is
-    // chosen: the run's one error is the status; a chunk is the
-    // stream's first event; nothing at all is a run that never spoke.
-    // The teardown has the claim and the queue from here on.
-    let first = match items.next().await {
+    let thread = match continuation::load(&pool).await {
+        Ok(thread) => thread,
+        Err(error) => return Err(refuse(StatusCode::INTERNAL_SERVER_ERROR, error.message()).await),
+    };
+    if let Err(error) = config::write(&agent).await {
+        return Err(refuse(StatusCode::INTERNAL_SERVER_ERROR, serde_json::json!({ "kind": "config", "error": error.to_string() })).await);
+    }
+    // The credentials, in the order this run tries them: the keyring's
+    // to say, asked now, and again at the start of every run.
+    let order = match keyring::credentials(&agent.model).await {
+        Ok(order) => order,
+        Err(error) => {
+            return Err(refuse(StatusCode::INTERNAL_SERVER_ERROR, serde_json::json!({ "kind": "keyring", "error": error })).await);
+        }
+    };
+    if order.is_empty() {
+        return Err(refuse(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            serde_json::json!({
+                "kind": "credentials",
+                "error": "the keyring holds no credential to try for this model: no access token with usage left, and no API key",
+            }),
+        )
+        .await);
+    }
+    let stream = match run::start(agent, thread, request.messages, input, audio, claim, order).await {
+        Ok(stream) => stream,
+        Err(run::Refused::Launch(error)) => {
+            return Err((StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({ "kind": "spawn", "error": error }))));
+        }
+        Err(run::Refused::Deaf) => {
+            return Err((StatusCode::BAD_REQUEST, Json(deaf())));
+        }
+        Err(run::Refused::Message(error)) => {
+            return Err((StatusCode::BAD_REQUEST, Json(serde_json::json!({ "kind": "content", "error": format!("codex refused the message: {error}") }))));
+        }
+    };
+    let mut stream = Box::pin(stream);
+    // The first item decides. Pulled here, before the status is chosen:
+    // an error is the request's own failure; nothing at all is a run
+    // that never spoke; a chunk is the stream's first event.
+    let first = match stream.next().await {
         None => {
             return Err((
                 StatusCode::INTERNAL_SERVER_ERROR,
@@ -284,36 +281,54 @@ async fn run(
         }
         Some(Ok(chunk)) => chunk,
     };
-
     Ok(Sse::new(async_stream::stream! {
-        let mut items = items;
+        let mut stream = stream;
+        // Whether the model spoke: the harvest's criterion.
+        let mut progressed = assistant_chunk(&first);
+        // Fatality is finality: an error is HELD, not sent. A later
+        // chunk proves the run outlived it and flushes it non-fatal, in
+        // arrival order; at the stream's end, only the LAST held error
+        // is the death itself.
+        let mut held: Vec<Value> = Vec::new();
         yield Ok(event(&first));
-        while let Some(item) = items.next().await {
+        while let Some(item) = stream.next().await {
             match item {
                 Ok(chunk) => {
+                    for message in held.drain(..) {
+                        yield Ok(event(&notification(message, false)));
+                    }
+                    progressed |= assistant_chunk(&chunk);
                     yield Ok(event(&chunk));
                 }
-                // By construction the run's `Err` is only ever its
-                // first item; a later one would be a bug, and is
-                // spoken as the fatal last word rather than lost.
-                Err(error) => {
-                    yield Ok(event(&notification(error.message(), true)));
-                    return;
+                Err(error) => held.push(error.message()),
+            }
+        }
+        match held.pop() {
+            None => {
+                if let Err(chunk) = harvest(&pool).await {
+                    yield Ok(event(&chunk));
+                }
+            }
+            Some(last) => {
+                for message in held.drain(..) {
+                    yield Ok(event(&notification(message, false)));
+                }
+                yield Ok(event(&notification(last, true)));
+                if progressed && let Err(chunk) = harvest(&pool).await {
+                    yield Ok(event(&chunk));
                 }
             }
         }
     }))
 }
 
-/// `POST /register`: the `arguments`, the agent, once, for the container's life.
+/// `POST /register`: the `arguments`, the agent, once, for the
+/// container's life.
 ///
-/// A value this image will not take is `400` (`{"kind":"agent"}`),
-/// and so are a provider beside a login method other than `api_key`
-/// and a login method whose credential is empty
-/// (`{"kind":"auth"}`, the two rules across fields); an agent already
-/// registered is `409`, whatever the second carries — the agent
-/// never changes. `200`, with the agent's keyring and the tools its
-/// arguments list passed back as what it depends on, and the grant
+/// A value this image will not take is `400` (`{"kind":"agent"}`); an
+/// agent already registered is `409`, whatever the second carries: the
+/// agent never changes. `200`, with the agent's keyring and the tools
+/// its arguments list passed back as what it depends on, and the grant
 /// to reach the keyring's API, is the agent held.
 async fn register(
     Json(request): Json<diverge_sdk::container_proxy::inside::register::request::Request>,
@@ -330,9 +345,6 @@ async fn register(
             ));
         }
     };
-    if let Err(mismatch) = agent.check() {
-        return Err((StatusCode::BAD_REQUEST, Json(mismatch.message())));
-    }
     // The agent's keyring first, then every dependency its arguments
     // list, in their order. One listed that is the keyring itself is
     // declared once.
@@ -363,23 +375,19 @@ async fn register(
     }
 }
 
-/// `POST /enqueue`: the proxy's batch, onto the running
-/// conversation's queue, answered at once.
+/// `POST /enqueue`: the proxy's batch, into the running conversation,
+/// answered at once.
 ///
-/// Content the program will not take is `400`, checked before
-/// anything is accepted. Otherwise the batch joins whatever already
-/// waits, and the answer is `204`: the messages are the run's, taken
-/// at the turn's end as the next turn's ONE input — with anything
-/// else waiting — each message's user parts under its own key, and
-/// the `204` is their delivery. Nothing waits on the run, and nothing
-/// withdraws a message once accepted. A run whose last look has
-/// closed the queue — or no run at all — is `409`
-/// `{"kind":"closed"}`, nothing accepted: the proxy keeps the batch
-/// and starts the next run on it.
+/// No message, or content the program will not take, is `400`, checked
+/// before anything is taken; so is audio for a model that does not hear
+/// it, and a batch Codex refuses. Otherwise the batch is the run's, ONE
+/// message, every message's blocks in order: steered into the running
+/// turn, beginning one, or held for the next app-server. Each message's
+/// user parts are said under its own key when the batch enters the
+/// conversation, and the `204` is its delivery. A run that has ended,
+/// or no run at all, is `409` `{"kind":"closed"}`, nothing taken: the
+/// proxy keeps the batch and starts the next run on it.
 async fn enqueue(Json(request): Json<enqueue::request::Request>) -> Result<StatusCode, Refusal> {
-    if let Some(error) = request.messages.iter().find_map(|message| content::check(&message.content).err()) {
-        return Err((StatusCode::BAD_REQUEST, Json(error)));
-    }
     if request.messages.is_empty() {
         return Err((
             StatusCode::BAD_REQUEST,
@@ -389,32 +397,85 @@ async fn enqueue(Json(request): Json<enqueue::request::Request>) -> Result<Statu
             })),
         ));
     }
-    match QUEUE.enqueue(request.messages).await {
+    let (input, audio) = batch(&request.messages).map_err(|error| (StatusCode::BAD_REQUEST, Json(error)))?;
+    match run::enqueue::enqueue(request.messages, input, audio).await {
         Ok(()) => Ok(StatusCode::NO_CONTENT),
-        Err(Closed) => Err((
+        Err(run::enqueue::Refused::Closed) => Err((
             StatusCode::CONFLICT,
             Json(serde_json::json!({
                 "kind": "closed",
                 "error": "the run has closed",
             })),
         )),
+        Err(run::enqueue::Refused::Deaf) => Err((StatusCode::BAD_REQUEST, Json(deaf()))),
+        Err(run::enqueue::Refused::Codex(error)) => Err((
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({
+                "kind": "content",
+                "error": format!("codex refused the message: {error}"),
+            })),
+        )),
     }
 }
 
-/// A refusal before the run exists: this run's queue closed, then the
-/// status and the reason. The claim is the caller's local, and drops
-/// on its return.
-async fn refuse(generation: u64, status: StatusCode, message: Value) -> Refusal {
-    QUEUE.close(generation).await;
+/// Messages as one message to Codex: every message checked, every
+/// block an item of the input, in order, and whether any has audio.
+/// The text of the whole is held to Codex's limit.
+fn batch(messages: &[diverge_sdk::container_proxy::inside::agent::run::request::Message]) -> Result<(Vec<Value>, bool), Value> {
+    let mut input = Vec::new();
+    let mut audio = false;
+    for message in messages {
+        content::check(&message.content)?;
+        input.extend(content::input(&message.content));
+        audio |= content::audio(&message.content);
+    }
+    content::length(&input)?;
+    Ok((input, audio))
+}
+
+/// The refusal of audio for a model that does not hear it.
+fn deaf() -> Value {
+    serde_json::json!({
+        "kind": "content",
+        "error": "the agent's model does not take audio in, by Codex's catalog",
+    })
+}
+
+/// A refusal before the run exists: the run closed again, then the
+/// status and the reason. The claim is the caller's local, and drops on
+/// its return.
+async fn refuse(status: StatusCode, message: Value) -> Refusal {
+    run::close().await;
     (status, Json(message))
+}
+
+/// Save the conversation: the thread's files, as the run left them,
+/// into the agent's database. A harvest that cannot happen is the fatal
+/// notification the stream ends on.
+async fn harvest(pool: &PgPool) -> Result<(), AgenticLoopChunk> {
+    continuation::harvest(pool).await.map_err(|error| notification(error.message(), true))
+}
+
+/// Whether a chunk is the model speaking: the harvest's criterion. Any
+/// of the six assistant kinds, on ANY thread: a sub-agent speaking is
+/// progress the thread's files hold.
+fn assistant_chunk(chunk: &AgenticLoopChunk) -> bool {
+    matches!(
+        chunk,
+        AgenticLoopChunk::AssistantReasoning(_)
+            | AgenticLoopChunk::AssistantTextContent(_)
+            | AgenticLoopChunk::AssistantImageContent(_)
+            | AgenticLoopChunk::AssistantAudioContent(_)
+            | AgenticLoopChunk::AssistantToolCall(_)
+            | AgenticLoopChunk::AssistantRefusal(_)
+    )
 }
 
 /// One chunk, as the event that carries it: its JSON as the data.
 ///
 /// Plain data never fails to serialize, so a chunk that does names a
-/// bug rather than a circumstance; it goes out as a fatal
-/// notification saying so, since the stream has no other way to
-/// speak.
+/// bug rather than a circumstance; it goes out as a fatal notification
+/// saying so, since the stream has no other way to speak.
 fn event(chunk: &AgenticLoopChunk) -> Event {
     match serde_json::to_string(chunk) {
         Ok(data) => Event::default().data(data),

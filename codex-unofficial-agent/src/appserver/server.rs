@@ -70,9 +70,6 @@ pub struct RpcError {
     pub code: i64,
     /// Codex's words.
     pub message: String,
-    /// More, where Codex gave it.
-    #[serde(default)]
-    pub data: Option<Value>,
 }
 
 /// The requests awaiting their answers, and the next request's id.

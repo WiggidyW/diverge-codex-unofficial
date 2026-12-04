@@ -5,10 +5,9 @@ use serde::{Deserialize, Serialize};
 
 /// Whether, and how, the model may search the web: Codex's
 /// `web_search`, its four values as Codex spells them. Codex performs
-/// the search itself — it is a capability of the upstream, not a tool
-/// the caller serves — so a search never appears on the stream as
-/// one of the caller's tool calls. The harness writes `disabled` when
-/// the agent says nothing.
+/// the search itself: it is a capability of the upstream, not a tool
+/// the caller serves. The stream shows each search as a call of the
+/// tool `web_search`.
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema,
 )]

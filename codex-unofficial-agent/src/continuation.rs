@@ -1,109 +1,84 @@
-//! The continuation: the thread, its usage baseline, and the rollout
-//! files, in the caller's database.
+//! The continuation: the conversation's thread, and its rollout files,
+//! in the agent's `instance` database.
 //!
 //! Codex keeps a conversation as a THREAD: append-only JSONL rollouts
 //! under `$CODEX_HOME/sessions/YYYY/MM/DD/rollout-<ts>-<thread_id>
 //! [_<n>].jsonl` (`.zst` once compressed; `archived_sessions/` once
-//! archived), and `codex exec resume <thread_id>` finds them by
-//! scanning the tree when its SQLite index has no entry — so the
-//! files ARE the continuation, and the index is Codex's to rebuild.
-//! Nothing else travels: not the state database, not the display
-//! history, not the config, which is the harness's, and not the
-//! login, which is [`login`](crate::login)'s — `auth.json` is written
-//! before every loop and kept after it in a row of its own, never
-//! among these.
+//! archived), which `thread/resume` finds by the thread's id. So the
+//! files ARE the continuation. Nothing else travels: not Codex's SQLite
+//! databases, which each app-server has its own of and rebuilds from
+//! the files, and not the config, which is the harness's.
 //!
 //! Two tables, reached through the proxy's loopback pgwire: the
-//! thread row — the id `exec resume` takes, and the last cumulative
-//! usage `turn.completed` reported, which is the baseline the next
-//! delta is billed from — and the files, one row each, bytes
-//! verbatim, keyed by their path under the home.
+//! thread's id, and the files, one row each, bytes verbatim, keyed by
+//! their path under the home.
 //!
 //! # Restored once, harvested every run
 //!
 //! The files are written under the home the first time this program
-//! runs a loop, and never again: Codex appends to them itself, and
-//! the disk is the authority from then on. The thread row is read
-//! once and cached. Every run harvests at its end — the thread's
-//! files as they are, replacing the rows whole in one transaction
-//! beside the row — so a run that dies mid-harvest leaves the
-//! previous rows intact.
+//! runs, and never again: Codex appends to them itself, and the disk is
+//! the authority from then on. The thread's id is read once, and
+//! remembered from then on as each app-server names it. Every run
+//! harvests at its end: the thread's files as they are, replacing the
+//! rows whole in one transaction beside the id, so a run that dies
+//! mid-harvest leaves the previous rows intact.
 
 use std::io;
 use std::path::{Component, Path, PathBuf};
-use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 use futures_util::TryStreamExt as _;
 use sqlx::{PgPool, Row as _};
+use tokio::sync::Mutex;
 
-use crate::auth::CODEX_HOME;
-use crate::response::Usage;
+use crate::config::CODEX_HOME;
 
 /// The subdirectories a thread's rollouts may be under.
 const ROLLOUT_DIRS: [&str; 2] = ["sessions", "archived_sessions"];
 
-/// Whether the files have been restored from the rows, this program's
-/// life.
-static RESTORED: AtomicBool = AtomicBool::new(false);
-
-/// The thread, once read.
-static CACHED: Mutex<Option<Thread>> = Mutex::new(None);
-
 const CREATE_THREAD: &str = "CREATE TABLE IF NOT EXISTS codex_thread (\
     id smallint PRIMARY KEY CHECK (id = 1), \
-    thread_id text NOT NULL, \
-    usage jsonb NOT NULL)";
+    thread_id text NOT NULL)";
 const CREATE_FILES: &str = "CREATE TABLE IF NOT EXISTS codex_files (\
     path text PRIMARY KEY, content bytea NOT NULL)";
-const SELECT_THREAD: &str = "SELECT thread_id, usage::text FROM codex_thread WHERE id = 1";
+const SELECT_THREAD: &str = "SELECT thread_id FROM codex_thread WHERE id = 1";
 const SELECT_FILES: &str = "SELECT path, content FROM codex_files ORDER BY path";
-const UPSERT_THREAD: &str = "INSERT INTO codex_thread (id, thread_id, usage) \
-    VALUES (1, $1, CAST($2 AS jsonb)) \
-    ON CONFLICT (id) DO UPDATE SET thread_id = EXCLUDED.thread_id, \
-    usage = EXCLUDED.usage";
+const UPSERT_THREAD: &str = "INSERT INTO codex_thread (id, thread_id) VALUES (1, $1) \
+    ON CONFLICT (id) DO UPDATE SET thread_id = EXCLUDED.thread_id";
 const CLEAR_FILES: &str = "DELETE FROM codex_files";
 const INSERT_FILE: &str = "INSERT INTO codex_files (path, content) VALUES ($1, $2)";
 
-/// The thread the lineage is.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Thread {
-    /// The id `codex exec resume` takes; `None` before any turn ran.
-    pub thread_id: Option<String>,
-    /// The last cumulative usage `turn.completed` reported: the
-    /// baseline the next turn's delta is billed from.
-    pub usage: Usage,
+/// What this program knows of the conversation.
+struct Known {
+    /// Whether the files have been restored from the rows, this
+    /// program's life.
+    restored: bool,
+    /// The thread's id, once read or named.
+    thread_id: Option<String>,
 }
 
-/// The thread: cached after the first look; else the tables made,
-/// the row read, and — the first time this program looks — the files
-/// restored under the home. No row is the fresh start.
-pub async fn load(pool: &PgPool) -> Result<Thread, Error> {
-    if let Some(thread) = cached() {
-        return Ok(thread);
+/// See [`Known`].
+static KNOWN: Mutex<Known> = Mutex::const_new(Known { restored: false, thread_id: None });
+
+/// The conversation's thread: known already, or read from the row, the
+/// files restored under the home the first time this program looks.
+/// None is a new conversation.
+pub async fn load(pool: &PgPool) -> Result<Option<String>, Error> {
+    let mut known = KNOWN.lock().await;
+    if known.restored {
+        return Ok(known.thread_id.clone());
     }
     sqlx::query(CREATE_THREAD).execute(pool).await?;
     sqlx::query(CREATE_FILES).execute(pool).await?;
     let row = sqlx::query(SELECT_THREAD).fetch_optional(pool).await?;
-    let thread = match row {
-        Some(row) => {
-            let usage: String = row.get(1);
-            Thread {
-                thread_id: Some(row.get(0)),
-                usage: serde_json::from_str(&usage)?,
-            }
-        }
-        None => Thread {
-            thread_id: None,
-            usage: Usage::default(),
-        },
-    };
-    if !RESTORED.load(Ordering::SeqCst) {
-        restore(pool).await?;
-        RESTORED.store(true, Ordering::SeqCst);
-    }
-    cache(&thread);
-    Ok(thread)
+    restore(pool).await?;
+    known.restored = true;
+    known.thread_id = row.map(|row| row.get(0));
+    Ok(known.thread_id.clone())
+}
+
+/// The conversation is now on the thread `thread_id`.
+pub async fn remember(thread_id: String) {
+    KNOWN.lock().await.thread_id = Some(thread_id);
 }
 
 /// Write every file row under the home, parents made. A path that is
@@ -115,10 +90,7 @@ async fn restore(pool: &PgPool) -> Result<(), Error> {
         let path: String = row.get(0);
         let content: Vec<u8> = row.get(1);
         let relative = Path::new(&path);
-        if !relative
-            .components()
-            .all(|component| matches!(component, Component::Normal(_) | Component::CurDir))
-        {
+        if !relative.components().all(|component| matches!(component, Component::Normal(_) | Component::CurDir)) {
             return Err(Error::Escape(path));
         }
         let target = Path::new(CODEX_HOME).join(relative);
@@ -131,36 +103,26 @@ async fn restore(pool: &PgPool) -> Result<(), Error> {
 }
 
 /// Replace the rows with the thread and its files as the run left
-/// them, in one transaction, and remember the thread.
-pub async fn harvest(pool: &PgPool, thread: &Thread) -> Result<(), Error> {
-    let Some(thread_id) = &thread.thread_id else {
+/// them, in one transaction.
+pub async fn harvest(pool: &PgPool) -> Result<(), Error> {
+    let Some(thread_id) = KNOWN.lock().await.thread_id.clone() else {
         return Err(Error::NoThread);
     };
-    let files = rollouts(thread_id).await.map_err(Error::Harvest)?;
-    let usage = serde_json::to_string(&thread.usage)?;
+    let files = rollouts(&thread_id).await.map_err(Error::Harvest)?;
     let mut transaction = pool.begin().await?;
     sqlx::query(CREATE_THREAD).execute(&mut *transaction).await?;
     sqlx::query(CREATE_FILES).execute(&mut *transaction).await?;
-    sqlx::query(UPSERT_THREAD)
-        .bind(thread_id)
-        .bind(usage)
-        .execute(&mut *transaction)
-        .await?;
+    sqlx::query(UPSERT_THREAD).bind(&thread_id).execute(&mut *transaction).await?;
     sqlx::query(CLEAR_FILES).execute(&mut *transaction).await?;
     for (path, content) in files {
-        sqlx::query(INSERT_FILE)
-            .bind(path)
-            .bind(content)
-            .execute(&mut *transaction)
-            .await?;
+        sqlx::query(INSERT_FILE).bind(path).bind(content).execute(&mut *transaction).await?;
     }
     transaction.commit().await?;
-    cache(thread);
     Ok(())
 }
 
 /// Every rollout of the thread, by path under the home: the files
-/// under the rollout directories whose name carries the thread id,
+/// under the rollout directories whose name carries the thread's id,
 /// read as bytes.
 async fn rollouts(thread_id: &str) -> io::Result<Vec<(String, Vec<u8>)>> {
     let home = Path::new(CODEX_HOME);
@@ -179,18 +141,11 @@ async fn rollouts(thread_id: &str) -> io::Result<Vec<(String, Vec<u8>)>> {
                     pending.push(path);
                     continue;
                 }
-                let name = entry.file_name();
-                if !name.to_string_lossy().contains(thread_id) {
+                if !entry.file_name().to_string_lossy().contains(thread_id) {
                     continue;
                 }
-                let relative = path
-                    .strip_prefix(home)
-                    .map_err(|_| io::Error::other("a rollout is outside the home"))?;
-                let relative = relative
-                    .components()
-                    .map(|component| component.as_os_str().to_string_lossy().into_owned())
-                    .collect::<Vec<_>>()
-                    .join("/");
+                let relative = path.strip_prefix(home).map_err(|_| io::Error::other("a rollout is outside the home"))?;
+                let relative = relative.components().map(|component| component.as_os_str().to_string_lossy().into_owned()).collect::<Vec<_>>().join("/");
                 files.push((relative, tokio::fs::read(&path).await?));
             }
         }
@@ -199,31 +154,19 @@ async fn rollouts(thread_id: &str) -> io::Result<Vec<(String, Vec<u8>)>> {
     Ok(files)
 }
 
-fn cached() -> Option<Thread> {
-    CACHED
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .clone()
-}
-
-fn cache(thread: &Thread) {
-    *CACHED.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(thread.clone());
-}
-
 /// The continuation could not be restored or harvested.
 #[derive(Debug)]
 pub enum Error {
     /// The database would not answer.
     Database(sqlx::Error),
-    /// The thread row's usage is not the shape this program writes.
-    Usage(serde_json::Error),
     /// A file row names a path outside the home.
     Escape(String),
     /// A file could not be written under the home.
     Restore(io::Error),
     /// The rollouts could not be read.
     Harvest(io::Error),
-    /// No turn ever named a thread, so there is nothing to harvest.
+    /// No app-server ever named a thread, so there is nothing to
+    /// harvest.
     NoThread,
 }
 
@@ -231,11 +174,10 @@ impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Error::Database(error) => write!(f, "the continuation's database failed: {error}"),
-            Error::Usage(error) => write!(f, "the thread row's usage could not be read: {error}"),
             Error::Escape(path) => write!(f, "a continuation file escapes the home: {path}"),
             Error::Restore(error) => write!(f, "a rollout could not be restored: {error}"),
             Error::Harvest(error) => write!(f, "the rollouts could not be read: {error}"),
-            Error::NoThread => write!(f, "no turn ever named a thread"),
+            Error::NoThread => write!(f, "no thread was ever named"),
         }
     }
 }
@@ -244,7 +186,6 @@ impl std::error::Error for Error {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Error::Database(error) => Some(error),
-            Error::Usage(error) => Some(error),
             Error::Restore(error) | Error::Harvest(error) => Some(error),
             Error::Escape(_) | Error::NoThread => None,
         }
@@ -257,14 +198,8 @@ impl From<sqlx::Error> for Error {
     }
 }
 
-impl From<serde_json::Error> for Error {
-    fn from(error: serde_json::Error) -> Self {
-        Error::Usage(error)
-    }
-}
-
 impl Error {
-    /// The failure as JSON, the shape every failure on the stream has.
+    /// The failure as JSON, the shape every failure has.
     pub fn message(&self) -> serde_json::Value {
         serde_json::json!({
             "kind": "continuation",

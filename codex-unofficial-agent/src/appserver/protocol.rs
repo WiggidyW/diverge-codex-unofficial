@@ -315,14 +315,6 @@ impl ErrorInfo {
     }
 }
 
-/// `turn/steer`'s answer (`v2/turn.rs:365-369`).
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct TurnSteerResponse {
-    /// The turn steered.
-    pub turn_id: String,
-}
-
 /// One notification the harness reads.
 #[derive(Debug)]
 pub enum Notification {
@@ -390,8 +382,6 @@ pub struct ItemNotification {
     pub item: Item,
     /// The thread.
     pub thread_id: String,
-    /// The turn.
-    pub turn_id: String,
 }
 
 /// `error`.
@@ -404,8 +394,6 @@ pub struct ErrorNotification {
     pub will_retry: bool,
     /// The thread.
     pub thread_id: String,
-    /// The turn.
-    pub turn_id: String,
 }
 
 /// `account/rateLimits/updated`.
@@ -457,9 +445,6 @@ pub struct McpServerStatusNotification {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WarningNotification {
-    /// The thread, where the warning is one thread's.
-    #[serde(default)]
-    pub thread_id: Option<String>,
     /// Codex's words.
     pub message: String,
 }
@@ -473,8 +458,6 @@ pub enum Item {
     /// harness sent.
     #[serde(rename_all = "camelCase")]
     UserMessage {
-        /// The item's id.
-        id: String,
         /// The id the harness gave the message, where it gave one.
         #[serde(default)]
         client_id: Option<String>,
@@ -482,16 +465,12 @@ pub enum Item {
     /// The model's words.
     #[serde(rename_all = "camelCase")]
     AgentMessage {
-        /// The item's id.
-        id: String,
         /// The words.
         text: String,
     },
     /// The model's reasoning.
     #[serde(rename_all = "camelCase")]
     Reasoning {
-        /// The item's id.
-        id: String,
         /// The summary, a part at a time.
         #[serde(default)]
         summary: Vec<String>,
@@ -572,11 +551,7 @@ pub enum Item {
         agents_states: Value,
     },
     /// The history compacted.
-    #[serde(rename_all = "camelCase")]
-    ContextCompaction {
-        /// The item's id.
-        id: String,
-    },
+    ContextCompaction {},
     /// Any type the harness does not read.
     #[serde(other)]
     Other,
@@ -658,8 +633,6 @@ pub struct WebSearchItem {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ImageGenerationItem {
-    /// The item's id.
-    pub id: String,
     /// `in_progress`, `completed` or `failed`.
     pub status: String,
     /// The prompt the model asked with.
