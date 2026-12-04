@@ -297,6 +297,26 @@
           "name"
         ]
       },
+      "Provider": {
+        "description": "Pin every agent, or every tool, made from a template to one\nprovider, and mount that provider's volumes in each. Named on a\n[template](crate::daemon::template::Template), and fixed with it.\n\nA volume is a provider's own: named in that provider's listing,\nkept on that provider's disk, and meaning nothing to any other.\nSo a container that mounts volumes can run on one provider only,\nthe one the volumes belong to, and this is where a template says\nso — the provider by its [`Identity`], as the daemon knows it, and\nthe mounts by that provider's names. A template without one leaves\nthe provider to the create, which names it by its identity alone,\nits volume mounts beside it: see\n[`Inner`](crate::daemon::create::Inner).\n\n# The identity is the daemon's\n\nThe same object the agent's log names a provider by, in an\n[`active`](crate::daemon::agent_log::Active)\nitem: its `(issuer, subject)`. A provider the daemon does not\naccept by that identity is the template create's error.",
+        "type": "object",
+        "properties": {
+          "identity": {
+            "description": "Which provider. See [`Identity`].",
+            "$ref": "#/$defs/Peer"
+          },
+          "volume_mounts": {
+            "description": "Volumes of that provider, made visible inside the container.\n\nOrdered, and applied in order. See [`VolumeMount`] for how one\nis named without a host path; the `volume_name` is a name in the\ndaemon's listing from THAT provider. No mount's path, in any\nlist of the template or of a create from it, is a prefix of\nanother's: mounting INTO a directory the image owns is the\npoint, and mounts stacking on each other is not. Empty is the\ntemplate create's error: a template names a provider only for\nthe volumes of it that it mounts. Every volume named is one the\nprovider lists when the template is made, and the template\nholds it from then until the template is deleted: no volume a\nlive template names is deleted.",
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/VolumeMount"
+            }
+          }
+        },
+        "required": [
+          "identity"
+        ]
+      },
       "Peer": {
         "description": "The identity the other end's token established: its issuer and its\nsubject, as its [`Authenticator`](super::Authenticator) verified\nthem.\n\nThe one identity of every party: a daemon's account, a provider a\ndaemon is connected to, a daemon a provider serves. On the wire, as\nJSON, `{\"issuer\": …, \"subject\": …}`.",
         "type": "object",
@@ -518,26 +538,6 @@
             "type": "string",
             "const": "api"
           }
-        ]
-      },
-      "Provider": {
-        "description": "Pin every agent, or every tool, made from a template to one\nprovider, and mount that provider's volumes in each. Named on a\n[template](crate::daemon::template::Template), and fixed with it.\n\nA volume is a provider's own: named in that provider's listing,\nkept on that provider's disk, and meaning nothing to any other.\nSo a container that mounts volumes can run on one provider only,\nthe one the volumes belong to, and this is where a template says\nso — the provider by its [`Identity`], as the daemon knows it, and\nthe mounts by that provider's names. A template without one leaves\nthe provider to the create, which names it by its identity alone,\nits volume mounts beside it: see\n[`Inner`](crate::daemon::create::Inner).\n\n# The identity is the daemon's\n\nThe same object the agent's log names a provider by, in an\n[`active`](crate::daemon::agent_log::Active)\nitem: its `(issuer, subject)`. A provider the daemon does not\naccept by that identity is the template create's error.",
-        "type": "object",
-        "properties": {
-          "identity": {
-            "description": "Which provider. See [`Identity`].",
-            "$ref": "#/$defs/Peer"
-          },
-          "volume_mounts": {
-            "description": "Volumes of that provider, made visible inside the container.\n\nOrdered, and applied in order. See [`VolumeMount`] for how one\nis named without a host path; the `volume_name` is a name in the\ndaemon's listing from THAT provider. No mount's path, in any\nlist of the template or of a create from it, is a prefix of\nanother's: mounting INTO a directory the image owns is the\npoint, and mounts stacking on each other is not. Empty is the\ntemplate create's error: a template names a provider only for\nthe volumes of it that it mounts. Every volume named is one the\nprovider lists when the template is made, and the template\nholds it from then until the template is deleted: no volume a\nlive template names is deleted.",
-            "type": "array",
-            "items": {
-              "$ref": "#/$defs/VolumeMount"
-            }
-          }
-        },
-        "required": [
-          "identity"
         ]
       }
     }
