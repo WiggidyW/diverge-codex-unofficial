@@ -51,6 +51,12 @@ mod claim;
 mod config;
 mod content;
 mod continuation;
+// The credentials, and their usage: read by the run once it is wired
+// in.
+#[allow(dead_code)]
+mod credentials;
+// The keyring's API: asked by the run once it is wired in.
+#[allow(dead_code)]
 mod keyring;
 mod login;
 mod queue;
@@ -307,8 +313,8 @@ async fn run(
 /// (`{"kind":"auth"}`, the two rules across fields); an agent already
 /// registered is `409`, whatever the second carries — the agent
 /// never changes. `200`, with the agent's keyring and the tools its
-/// arguments list passed back as what it depends on, is the agent
-/// held.
+/// arguments list passed back as what it depends on, and the grant
+/// to reach the keyring's API, is the agent held.
 async fn register(
     Json(request): Json<diverge_sdk::container_proxy::inside::register::request::Request>,
 ) -> Result<(StatusCode, Json<Response>), Refusal> {
@@ -330,12 +336,23 @@ async fn register(
     // The agent's keyring first, then every dependency its arguments
     // list, in their order. One listed that is the keyring itself is
     // declared once.
-    let keyring = keyring::dependency(&request.image);
+    let keyring = match keyring::declare(&request.image) {
+        Ok(keyring) => keyring,
+        Err(error) => {
+            return Err((
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({
+                    "kind": "keyring",
+                    "error": error.to_string(),
+                })),
+            ));
+        }
+    };
     let mut dependencies = agent.dependencies.clone();
     dependencies.retain(|listed| listed != &keyring);
     dependencies.insert(0, keyring);
     match registration::register(agent) {
-        Ok(()) => Ok((StatusCode::OK, Json(Response { dependencies, permissions: Vec::new() }))),
+        Ok(()) => Ok((StatusCode::OK, Json(Response { dependencies, permissions: keyring::permissions() }))),
         Err(_) => Err((
             StatusCode::CONFLICT,
             Json(serde_json::json!({
