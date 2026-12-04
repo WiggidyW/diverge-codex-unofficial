@@ -17,7 +17,7 @@ The agent's template arguments:
 {
   "model": "the model to run",
   "auth": { "method": "api_key", "api_key": "your OpenAI API key" },
-  "manage_credentials": false
+  "keyring_manager": false
 }
 ```
 
@@ -25,7 +25,7 @@ The agent's template arguments:
 |---|---|
 | `model` | The model to run. Required. |
 | `auth` | How Codex signs in, tagged by `method`: `api_key`, `access_token`, `auth_file` (the whole `auth.json` of a ChatGPT sign-in) or `workload_identity`. Required. |
-| `manage_credentials` | Whether the agent itself may change the credentials in its keyring. Required. |
+| `keyring_manager` | Whether the agent itself may change the credentials in its keyring. Required. |
 | `effort` | How much effort the model spends reasoning. Optional. |
 | `reasoning_summary` | How much of its reasoning the model says. Optional. |
 | `verbosity` | How long the model's answers run. Optional. |
@@ -88,7 +88,7 @@ up. The rest was unchanged. None of it has been run against Codex.
   its id and its last four characters.
 - **Who is served them.** Every request carries the caller the daemon
   attested. An agent whose image is the Codex agent's is served the
-  tools only where its template's `manage_credentials` is `true`,
+  tools only where its template's `keyring_manager` is `true`,
   which the keyring reads from the daemon. Every other caller is
   served them. So an agent can have the keyring and not be able to
   change what is in it.

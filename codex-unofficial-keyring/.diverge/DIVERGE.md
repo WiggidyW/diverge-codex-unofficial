@@ -10,7 +10,7 @@
     "type": "object",
     "properties": {
       "codex_agent_digest": {
-        "description": "The image of the Codex agent: its manifest digest,\n`<algorithm>:<hex>`. An agent of this image is served the\ntool's tools only where its template's `manage_credentials` is\n`true`. Every other caller is served them.",
+        "description": "The image of the Codex agent: its manifest digest,\n`<algorithm>:<hex>`. An agent of this image is served the\ntool's tools only where its template's `keyring_manager` is\n`true`. Every other caller is served them.",
         "type": "string"
       }
     },
@@ -51,7 +51,7 @@ access token is listed only by its `id` and its last four characters.
 ## Who gets the tools
 
 - **A Codex agent** gets them only if its template has
-  `manage_credentials: true`. Otherwise it has the keyring and none of
+  `keyring_manager: true`. Otherwise it has the keyring and none of
   its tools.
 - **Anything else that declares the keyring** gets them.
 

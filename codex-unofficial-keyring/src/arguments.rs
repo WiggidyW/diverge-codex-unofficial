@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 pub struct Arguments {
     /// The image of the Codex agent: its manifest digest,
     /// `<algorithm>:<hex>`. An agent of this image is served the
-    /// tool's tools only where its template's `manage_credentials` is
+    /// tool's tools only where its template's `keyring_manager` is
     /// `true`. Every other caller is served them.
     pub codex_agent_digest: String,
 }

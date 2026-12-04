@@ -14,7 +14,7 @@ use crate::register::registered;
 
 /// The member of a Codex agent's template arguments that says whether
 /// the agent may manage the credentials.
-const MANAGE_CREDENTIALS: &str = "manage_credentials";
+const KEYRING_MANAGER: &str = "keyring_manager";
 
 /// What each Codex agent template has been found to say, by the
 /// template's id. A template's id is a hash of the template, so what
@@ -35,7 +35,7 @@ pub struct Permitted {
 ///    digest is the tool's
 ///    [`codex_agent_digest`](crate::arguments::Arguments::codex_agent_digest).
 ///    It is served only where its template's arguments have
-///    `manage_credentials: true`. So an agent may have the keyring,
+///    `keyring_manager: true`. So an agent may have the keyring,
 ///    which it needs to sign in, and not be able to change what is in
 ///    it.
 /// 4. **The template is read from the daemon**, with its arguments,
@@ -81,7 +81,7 @@ async fn permits(daemon: &Daemon, permitted: &Permitted, id: &str) -> bool {
         .template
         .arguments
         .as_ref()
-        .and_then(|arguments| arguments.get(MANAGE_CREDENTIALS))
+        .and_then(|arguments| arguments.get(KEYRING_MANAGER))
         .and_then(|value| value.as_bool())
         .unwrap_or(false);
     permitted.templates.lock().await.insert(id.to_owned(), says);
