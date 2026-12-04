@@ -67,6 +67,9 @@ pub async fn load(pool: &PgPool) -> Result<Option<String>, Error> {
     if known.restored {
         return Ok(known.thread_id.clone());
     }
+    // One after another: the pool is one connection, so the statements
+    // run in turn whatever is asked, and each table is made before it is
+    // read.
     sqlx::query(CREATE_THREAD).execute(pool).await?;
     sqlx::query(CREATE_FILES).execute(pool).await?;
     let row = sqlx::query(SELECT_THREAD).fetch_optional(pool).await?;

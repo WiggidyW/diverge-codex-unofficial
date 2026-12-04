@@ -1,6 +1,6 @@
 //! The writer lock.
 
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, Notify};
 
 use crate::appserver::server::Connection;
 
@@ -11,8 +11,7 @@ pub enum Writer {
     Closed,
     /// A run is open and no app-server is up to take a message: the
     /// first is starting, or one has failed and the next has not
-    /// started. An enqueue is held in the [`ledger`](super::ledger),
-    /// and written to the next app-server when it is up.
+    /// started. An enqueue waits for the writer to open or close.
     Between,
     /// A run is open, and this is its app-server. An enqueue is
     /// written to it.
@@ -43,3 +42,23 @@ pub struct Open {
 /// whose end the run has already read. The lock is FIFO-fair, so
 /// enqueues write in the order they arrived.
 pub static WRITER: Mutex<Writer> = Mutex::const_new(Writer::Closed);
+
+/// Rung whenever the writer is set open or closed, for the enqueues
+/// waiting while it was between app-servers.
+static LEFT_BETWEEN: Notify = Notify::const_new();
+
+/// Set the writer, under the hold `writer`, to `to`; an enqueue waiting
+/// while it was between app-servers looks again.
+pub fn set(writer: &mut Writer, to: Writer) {
+    let left = !matches!(to, Writer::Between);
+    *writer = to;
+    if left {
+        LEFT_BETWEEN.notify_waiters();
+    }
+}
+
+/// The bell that rings when the writer leaves `Between`: armed before
+/// a look, so a change between the look and the wait is not missed.
+pub fn left_between() -> tokio::sync::futures::Notified<'static> {
+    LEFT_BETWEEN.notified()
+}

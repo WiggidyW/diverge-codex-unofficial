@@ -169,7 +169,9 @@ async fn serve() {
 /// When the stream ends cleanly, or fatally after the model had spoken
 /// (on any thread), the conversation's files are harvested into the
 /// agent's database; a harvest that cannot happen is a fatal
-/// notification.
+/// notification. Then the run is settled: the keyring's reports waited
+/// for, last, and the run lock released. A caller that leaves mid-stream
+/// leaves the run to settle itself.
 async fn run(
     State(client): State<Arc<Client>>,
     Json(request): Json<diverge_sdk::container_proxy::inside::agent::run::request::Request>,
@@ -207,14 +209,18 @@ async fn run(
             })),
         ));
     };
-    run::open().await;
+    // The run, open from here to its settlement, whatever becomes of
+    // this request.
+    let settlement = run::Settlement::open(claim).await;
     if request.messages.is_empty() {
-        return Err(refuse(StatusCode::BAD_REQUEST, serde_json::json!({ "kind": "content", "error": "a run needs a message" })).await);
+        return Err(refuse(settlement, StatusCode::BAD_REQUEST, serde_json::json!({ "kind": "content", "error": "a run needs a message" })).await);
     }
     let (input, audio) = match batch(&request.messages) {
         Ok(batch) => batch,
-        Err(error) => return Err(refuse(StatusCode::BAD_REQUEST, error).await),
+        Err(error) => return Err(refuse(settlement, StatusCode::BAD_REQUEST, error).await),
     };
+    // One after another, deliberately: the order is which refusal wins,
+    // and each step needs the one before it to have answered.
     let pool = match sqlx::postgres::PgPoolOptions::new()
         .max_connections(1)
         .connect(&client.postgres_url(diverge_sdk::container_proxy::inside::Database::Instance))
@@ -222,26 +228,27 @@ async fn run(
     {
         Ok(pool) => pool,
         Err(error) => {
-            return Err(refuse(StatusCode::INTERNAL_SERVER_ERROR, serde_json::json!({ "kind": "continuation", "error": error.to_string() })).await);
+            return Err(refuse(settlement, StatusCode::INTERNAL_SERVER_ERROR, serde_json::json!({ "kind": "continuation", "error": error.to_string() })).await);
         }
     };
     let thread = match continuation::load(&pool).await {
         Ok(thread) => thread,
-        Err(error) => return Err(refuse(StatusCode::INTERNAL_SERVER_ERROR, error.message()).await),
+        Err(error) => return Err(refuse(settlement, StatusCode::INTERNAL_SERVER_ERROR, error.message()).await),
     };
     if let Err(error) = config::write(&agent).await {
-        return Err(refuse(StatusCode::INTERNAL_SERVER_ERROR, serde_json::json!({ "kind": "config", "error": error.to_string() })).await);
+        return Err(refuse(settlement, StatusCode::INTERNAL_SERVER_ERROR, serde_json::json!({ "kind": "config", "error": error.to_string() })).await);
     }
     // The credentials, in the order this run tries them: the keyring's
     // to say, asked now, and again at the start of every run.
     let order = match keyring::credentials(&agent.model).await {
         Ok(order) => order,
         Err(error) => {
-            return Err(refuse(StatusCode::INTERNAL_SERVER_ERROR, serde_json::json!({ "kind": "keyring", "error": error })).await);
+            return Err(refuse(settlement, StatusCode::INTERNAL_SERVER_ERROR, serde_json::json!({ "kind": "keyring", "error": error })).await);
         }
     };
     if order.is_empty() {
         return Err(refuse(
+            settlement,
             StatusCode::INTERNAL_SERVER_ERROR,
             serde_json::json!({
                 "kind": "credentials",
@@ -250,16 +257,16 @@ async fn run(
         )
         .await);
     }
-    let stream = match run::start(agent, thread, request.messages, input, audio, claim, order).await {
+    let stream = match run::start(agent, thread, request.messages, input, audio, settlement.reports(), order).await {
         Ok(stream) => stream,
         Err(run::Refused::Launch(error)) => {
-            return Err((StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({ "kind": "spawn", "error": error }))));
+            return Err(refuse(settlement, StatusCode::INTERNAL_SERVER_ERROR, serde_json::json!({ "kind": "spawn", "error": error })).await);
         }
         Err(run::Refused::Deaf) => {
-            return Err((StatusCode::BAD_REQUEST, Json(deaf())));
+            return Err(refuse(settlement, StatusCode::BAD_REQUEST, deaf()).await);
         }
         Err(run::Refused::Message(error)) => {
-            return Err((StatusCode::BAD_REQUEST, Json(serde_json::json!({ "kind": "content", "error": format!("codex refused the message: {error}") }))));
+            return Err(refuse(settlement, StatusCode::BAD_REQUEST, serde_json::json!({ "kind": "content", "error": format!("codex refused the message: {error}") })).await);
         }
     };
     let mut stream = Box::pin(stream);
@@ -268,16 +275,18 @@ async fn run(
     // that never spoke; a chunk is the stream's first event.
     let first = match stream.next().await {
         None => {
-            return Err((
+            return Err(refuse(
+                settlement,
                 StatusCode::INTERNAL_SERVER_ERROR,
-                Json(serde_json::json!({
+                serde_json::json!({
                     "kind": "empty_run",
                     "error": "the run ended without producing anything",
-                })),
-            ));
+                }),
+            )
+            .await);
         }
         Some(Err(error)) => {
-            return Err((StatusCode::INTERNAL_SERVER_ERROR, Json(error.message())));
+            return Err(refuse(settlement, StatusCode::INTERNAL_SERVER_ERROR, error.message()).await);
         }
         Some(Ok(chunk)) => chunk,
     };
@@ -319,6 +328,9 @@ async fn run(
                 }
             }
         }
+        // Last of all: the reports waited for, and the run lock
+        // released.
+        settlement.settle().await;
     }))
 }
 
@@ -441,11 +453,10 @@ fn deaf() -> Value {
     })
 }
 
-/// A refusal before the run exists: the run closed again, then the
-/// status and the reason. The claim is the caller's local, and drops on
-/// its return.
-async fn refuse(status: StatusCode, message: Value) -> Refusal {
-    run::close().await;
+/// A refusal before the run's stream exists: the run settled, then the
+/// status and the reason.
+async fn refuse(settlement: run::Settlement, status: StatusCode, message: Value) -> Refusal {
+    settlement.settle().await;
     (status, Json(message))
 }
 

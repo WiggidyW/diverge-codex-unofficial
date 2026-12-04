@@ -2,7 +2,6 @@
 
 use std::collections::HashMap;
 
-use base64::Engine as _;
 use diverge_sdk::provider::endpoints::containers::agents::run::server::response::{
     AgenticLoopChunk, AssistantImageContentChunk, AssistantReasoningChunk, AssistantTextContentChunk, AssistantToolCallChunk,
     ToolResponseChunk,
@@ -22,14 +21,22 @@ use super::notification;
 /// 1. **A tool call's id is minted here**, a v4 uuid, when its item
 ///    starts, and its response is said under the same id when the item
 ///    completes. An item that completes without having started has its
-///    call said first, under a fresh id.
+///    call said first, under a fresh id. A web search is said only when
+///    it completes, since Codex names its query only then.
 /// 2. **The conversation's thread is the main thread**: its chunks
 ///    name no parent.
 /// 3. **A sub-agent's thread is the call that reached it**: its chunks
-///    name, as their parent, the call of the sub-agent tool whose
-///    receivers include the thread. A thread no call has named yet is
-///    taken as the main thread's.
-/// 4. **What Codex makes whole is said whole**: the model's words, its
+///    name, as their parent, the call that started the sub-agent. Codex
+///    says which threads a call reached in one of two ways: the
+///    receivers of a call of its first sub-agent tools
+///    (`collabAgentToolCall`), or the thread of a sub-agent's activity
+///    under its second (`subAgentActivity`), which is said as a call of
+///    `spawn_agent` when the sub-agent starts.
+/// 4. **A thread no call has reached yet is held**, its chunks kept
+///    until one does, since a sub-agent can speak before its start is
+///    said. What is still held when the run ends is said as the main
+///    thread's.
+/// 5. **What Codex makes whole is said whole**: the model's words, its
 ///    reasoning and its images, each once, when its item completes.
 pub struct Convert {
     /// The conversation's thread.
@@ -39,12 +46,26 @@ pub struct Convert {
     calls: HashMap<(String, String), String>,
     /// Each sub-agent's thread, and the id of the call that reached it.
     children: HashMap<String, String>,
+    /// Rule 4: each thread no call has reached yet, and its chunks.
+    held: HashMap<String, Vec<AgenticLoopChunk>>,
+    /// Chunks a thread's reaching has let go, to be said next.
+    released: Vec<AgenticLoopChunk>,
+}
+
+/// Where a thread's chunks go.
+enum Place {
+    /// The main thread's: no parent.
+    Main,
+    /// A sub-agent's, under the call that reached it.
+    Child(String),
+    /// A thread no call has reached yet: held.
+    Unreached,
 }
 
 impl Convert {
     /// The conversion of a run on `thread`.
     pub fn new(thread: String) -> Self {
-        Convert { thread, calls: HashMap::new(), children: HashMap::new() }
+        Convert { thread, calls: HashMap::new(), children: HashMap::new(), held: HashMap::new(), released: Vec::new() }
     }
 
     /// The conversation's thread is now `thread`: a new one, begun by
@@ -53,17 +74,61 @@ impl Convert {
         self.thread = thread;
     }
 
-    /// The parent a chunk of `thread` names: rules 2 and 3.
-    fn parent(&self, thread: &str) -> Option<String> {
+    /// Where a chunk of `thread` goes: rules 2, 3 and 4.
+    fn place(&self, thread: &str) -> Place {
         if thread == self.thread {
-            return None;
+            return Place::Main;
         }
-        self.children.get(thread).cloned()
+        match self.children.get(thread) {
+            Some(call) => Place::Child(call.clone()),
+            None => Place::Unreached,
+        }
     }
 
     /// The chunks an item beginning becomes: a tool's call, or nothing.
     pub fn started(&mut self, thread: &str, item: Item) -> Vec<AgenticLoopChunk> {
-        let parent = self.parent(thread);
+        let place = self.place(thread);
+        let parent = match &place {
+            Place::Child(call) => Some(call.clone()),
+            Place::Main | Place::Unreached => None,
+        };
+        let chunks = self.begin(thread, parent, item);
+        self.said(thread, place, chunks)
+    }
+
+    /// The chunks an item ending becomes.
+    pub fn completed(&mut self, thread: &str, item: Item) -> Vec<AgenticLoopChunk> {
+        let place = self.place(thread);
+        let parent = match &place {
+            Place::Child(call) => Some(call.clone()),
+            Place::Main | Place::Unreached => None,
+        };
+        let chunks = self.end(thread, parent, item);
+        self.said(thread, place, chunks)
+    }
+
+    /// What is said of `thread`'s chunks, and of whatever a reaching let
+    /// go: rule 4.
+    fn said(&mut self, thread: &str, place: Place, chunks: Vec<AgenticLoopChunk>) -> Vec<AgenticLoopChunk> {
+        let mut said = match place {
+            Place::Unreached => {
+                self.held.entry(thread.to_owned()).or_default().extend(chunks);
+                Vec::new()
+            }
+            Place::Main | Place::Child(_) => chunks,
+        };
+        said.append(&mut self.released);
+        said
+    }
+
+    /// Rule 4: whatever is still held when the run ends, said as the
+    /// main thread's.
+    pub fn unreached(&mut self) -> Vec<AgenticLoopChunk> {
+        self.held.drain().flat_map(|(_, chunks)| chunks).collect()
+    }
+
+    /// The chunks an item beginning becomes, under `parent`.
+    fn begin(&mut self, thread: &str, parent: Option<String>, item: Item) -> Vec<AgenticLoopChunk> {
         match item {
             Item::CommandExecution { id, command, .. } => {
                 let id = self.open(thread, &id);
@@ -77,16 +142,16 @@ impl Convert {
                 let id = self.open(thread, &id);
                 vec![call(parent, id, &mcp_name(&server, &tool), arguments.to_string())]
             }
-            Item::WebSearch(search) => {
-                let id = self.open(thread, &search.id);
-                vec![call(parent, id, "web_search", web_search_arguments(&search))]
-            }
             Item::CollabAgentToolCall { id, tool, receiver_thread_ids, prompt, model, .. } => {
                 let id = self.open(thread, &id);
                 self.reach(&receiver_thread_ids, &id);
                 vec![call(parent, id, &snake(&tool), json!({ "prompt": prompt, "model": model }).to_string())]
             }
-            Item::UserMessage { .. }
+            // Rule 1: said when it completes.
+            Item::WebSearch(_)
+            // Said once, when it completes.
+            | Item::SubAgentActivity { .. }
+            | Item::UserMessage { .. }
             | Item::AgentMessage { .. }
             | Item::Reasoning { .. }
             | Item::ImageGeneration(_)
@@ -95,9 +160,8 @@ impl Convert {
         }
     }
 
-    /// The chunks an item ending becomes.
-    pub fn completed(&mut self, thread: &str, item: Item) -> Vec<AgenticLoopChunk> {
-        let parent = self.parent(thread);
+    /// The chunks an item ending becomes, under `parent`.
+    fn end(&mut self, thread: &str, parent: Option<String>, item: Item) -> Vec<AgenticLoopChunk> {
         match item {
             Item::AgentMessage { text, .. } if !text.is_empty() => vec![AgenticLoopChunk::AssistantTextContent(AssistantTextContentChunk {
                 r#type: Default::default(),
@@ -162,15 +226,38 @@ impl Convert {
                 chunks.push(response(parent, id, result(vec![ContentBlock::text(answer.to_string())], status.failed())));
                 chunks
             }
+            // Rule 3: a sub-agent of the second tools, said as the call
+            // that started it, the first time it is heard of.
+            Item::SubAgentActivity { kind, agent_thread_id, agent_path, model } => {
+                if self.children.contains_key(&agent_thread_id) {
+                    return Vec::new();
+                }
+                let id = uuid::Uuid::new_v4().to_string();
+                let name = if kind == "started" { "spawn_agent".to_owned() } else { format!("sub_agent_{}", snake(&kind)) };
+                let chunks = vec![
+                    call(parent.clone(), id.clone(), &name, json!({ "agent_path": agent_path, "model": model }).to_string()),
+                    response(parent, id.clone(), result(vec![ContentBlock::text(json!({ "agent_thread_id": agent_thread_id }).to_string())], false)),
+                ];
+                self.reach(std::slice::from_ref(&agent_thread_id), &id);
+                chunks
+            }
             Item::ContextCompaction { .. } => vec![notification(json!({ "kind": "compaction", "message": "codex compacted the conversation" }), false)],
             Item::AgentMessage { .. } | Item::UserMessage { .. } | Item::Other => Vec::new(),
         }
     }
 
-    /// Rule 3: the threads `receivers` are reached by the call `id`.
+    /// Rule 3: the threads `receivers` are reached by the call `id`,
+    /// where no call has reached them before. Rule 4: what each held is
+    /// let go, under that call.
     fn reach(&mut self, receivers: &[String], id: &str) {
         for receiver in receivers {
-            self.children.entry(receiver.clone()).or_insert_with(|| id.to_owned());
+            if receiver == &self.thread || self.children.contains_key(receiver) {
+                continue;
+            }
+            self.children.insert(receiver.clone(), id.to_owned());
+            if let Some(held) = self.held.remove(receiver) {
+                self.released.extend(held.into_iter().map(|chunk| parented(chunk, id)));
+            }
         }
     }
 
@@ -200,7 +287,7 @@ impl Convert {
 fn image_chunks(parent: Option<String>, image: ImageGenerationItem) -> Vec<AgenticLoopChunk> {
     match (image.status.as_str(), image.result) {
         ("completed", Some(data)) if !data.is_empty() => {
-            let mime = sniff(&data);
+            let mime = crate::content::sniffed(&data).unwrap_or("image/png");
             vec![AgenticLoopChunk::AssistantImageContent(AssistantImageContentChunk {
                 r#type: Default::default(),
                 parent_tool_call_id: parent,
@@ -219,17 +306,32 @@ fn image_chunks(parent: Option<String>, image: ImageGenerationItem) -> Vec<Agent
     }
 }
 
-/// An image's type, read from its first bytes: PNG, JPEG, GIF or WebP.
-/// Codex names none, and asks for none.
-fn sniff(base64: &str) -> &'static str {
-    let head: String = base64.chars().take(16).collect();
-    let bytes = base64::engine::general_purpose::STANDARD.decode(head.as_bytes()).unwrap_or_default();
-    match bytes.as_slice() {
-        [0x89, b'P', b'N', b'G', ..] => "image/png",
-        [0xFF, 0xD8, 0xFF, ..] => "image/jpeg",
-        [b'G', b'I', b'F', b'8', ..] => "image/gif",
-        [b'R', b'I', b'F', b'F', _, _, _, _, b'W', b'E', b'B', b'P', ..] => "image/webp",
-        _ => "image/png",
+/// A chunk held for a thread no call had reached, now under the call
+/// `parent` that reached it.
+fn parented(chunk: AgenticLoopChunk, parent: &str) -> AgenticLoopChunk {
+    let parent = Some(parent.to_owned());
+    match chunk {
+        AgenticLoopChunk::AssistantTextContent(mut inner) => {
+            inner.parent_tool_call_id = parent;
+            AgenticLoopChunk::AssistantTextContent(inner)
+        }
+        AgenticLoopChunk::AssistantReasoning(mut inner) => {
+            inner.parent_tool_call_id = parent;
+            AgenticLoopChunk::AssistantReasoning(inner)
+        }
+        AgenticLoopChunk::AssistantImageContent(mut inner) => {
+            inner.parent_tool_call_id = parent;
+            AgenticLoopChunk::AssistantImageContent(inner)
+        }
+        AgenticLoopChunk::AssistantToolCall(mut inner) => {
+            inner.parent_tool_call_id = parent;
+            AgenticLoopChunk::AssistantToolCall(inner)
+        }
+        AgenticLoopChunk::ToolResponse(mut inner) => {
+            inner.parent_tool_call_id = parent;
+            AgenticLoopChunk::ToolResponse(inner)
+        }
+        chunk => chunk,
     }
 }
 

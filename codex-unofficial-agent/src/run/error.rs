@@ -22,11 +22,15 @@ pub enum Error {
     /// goes on with the next, so this is news; with none left it is the
     /// last thing the run says, and so its death.
     Credential(Report),
-    /// Codex refused a message the run had taken: its words.
-    Refused(String),
     /// Codex exited of its own accord: the last of what it said on
-    /// stderr.
-    Exited(String),
+    /// stderr, and the failure it had said it would not retry, where it
+    /// said one.
+    Exited {
+        /// The last of stderr.
+        stderr: String,
+        /// The failure Codex said last.
+        error: Option<TurnError>,
+    },
     /// The next app-server could not be started, signed in, or given
     /// the conversation: why.
     Launch(String),
@@ -75,8 +79,14 @@ impl Error {
                     _ => format!("{} was refused: authorization failed ({})", report.credential, report.error),
                 },
             }),
-            Error::Refused(why) => json!({ "kind": "message", "error": format!("codex refused a message: {why}") }),
-            Error::Exited(tail) => json!({ "kind": "codex", "error": "codex exited before the run was over", "stderr": tail }),
+            Error::Exited { stderr, error } => json!({
+                "kind": "codex",
+                "error": match error {
+                    Some(error) => format!("codex exited before the run was over, after: {}", error.message),
+                    None => "codex exited before the run was over".to_owned(),
+                },
+                "stderr": stderr,
+            }),
             Error::Launch(why) => json!({ "kind": "spawn", "error": why }),
         }
     }

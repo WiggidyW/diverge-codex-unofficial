@@ -30,8 +30,10 @@ pub async fn steer(open: &Open, turn: &str, uuid: &str, input: &[Value]) -> Resu
 ///
 /// 1. **While no turn runs, a message begins one**; while one runs, it
 ///    is steered into it.
-/// 2. **A steer Codex refuses is sent as a turn instead**, which Codex
-///    begins, or steers into whatever turn it has running.
+/// 2. **A steer Codex refuses is held again, and so is every message
+///    after it**: the turn has ended, or is ending, and the run writes
+///    them when it reads that end. A turn is never begun in its place,
+///    since the turn may have ended on a credential that failed.
 /// 3. **A message Codex refuses as a turn is the run's no longer**: it
 ///    is taken out of the ledger, and the refusal is returned.
 /// 4. **A message that cannot be written at all is held again**, and
@@ -41,23 +43,19 @@ pub async fn held(open: &mut Open) -> Vec<String> {
     let mut refusals = Vec::new();
     let mut held = ledger::take_held().await.into_iter();
     while let Some((uuid, input)) = held.next() {
-        let written = match open.turn.clone() {
-            // Rules 1 and 2.
-            Some(turn) => match steer(open, &turn, &uuid, &input).await {
-                Err(Error::Rpc(_)) => start(open, Some(&uuid), &input).await,
-                steered => steered,
-            },
-            // Rule 1.
-            None => start(open, Some(&uuid), &input).await,
+        // Rule 1.
+        let (written, steered) = match open.turn.clone() {
+            Some(turn) => (steer(open, &turn, &uuid, &input).await, true),
+            None => (start(open, Some(&uuid), &input).await, false),
         };
         match written {
             Ok(()) => {}
             // Rule 3.
-            Err(Error::Rpc(error)) => {
+            Err(Error::Rpc(error)) if !steered => {
                 ledger::remove(&uuid).await;
                 refusals.push(error.message);
             }
-            // Rule 4.
+            // Rules 2 and 4.
             Err(_) => {
                 ledger::hold(&uuid).await;
                 for (uuid, _) in held {

@@ -10,12 +10,13 @@
 //!
 //! The rules, in order:
 //!
-//! 1. **A run opens at its claim**: the writer is set between
-//!    app-servers ([`open`]), so a message enqueued while the first
-//!    app-server starts is held for it.
+//! 1. **A run opens at its claim** ([`Settlement`]): the writer is set
+//!    between app-servers, so a message enqueued while the first
+//!    app-server starts waits for it.
 //! 2. **An enqueue is answered the moment the message is the run's**:
-//!    steered into the running turn, beginning one, or held for the
-//!    next app-server. Codex takes a steered message at its next step.
+//!    steered into the running turn, or beginning one. Between
+//!    app-servers it waits for the next, or for the run's end. Codex
+//!    takes a steered message at its next step.
 //! 3. **An enqueue checks the run open, enters its batch in the ledger
 //!    and writes, all under one writer hold**; the run records each
 //!    turn's start and end, and closes, under the same lock. So nothing
@@ -52,16 +53,10 @@ mod write;
 mod writer;
 
 
-pub use stream::{Refused, close, start};
+pub use stream::{Refused, Settlement, start};
 
 use diverge_sdk::provider::endpoints::containers::agents::run::server::response::{AgenticLoopChunk, NotificationChunk};
 use serde_json::Value;
-
-/// Open a run at its claim: messages enqueued from here on are held
-/// for its first app-server. Rule 1.
-pub async fn open() {
-    *writer::WRITER.lock().await = writer::Writer::Between;
-}
 
 /// A notification chunk, its fatality the caller's verdict.
 pub fn notification(message: Value, is_fatal: bool) -> AgenticLoopChunk {

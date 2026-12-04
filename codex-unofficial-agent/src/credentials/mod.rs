@@ -11,9 +11,10 @@ pub mod usage;
 use serde::{Deserialize, Serialize};
 use tokio::process::Command;
 
-/// The variable Codex reads an access token from, which the
-/// app-server reads whatever else it is told
-/// (`login/src/auth/manager.rs:1662-1695`).
+/// The variable Codex reads an access token from
+/// (`login/src/auth/manager.rs:1662-1695`). An API key logged in with
+/// the `ephemeral` store outranks it (`manager.rs:1629-1660`), so a
+/// process is given exactly one of the two, never both.
 const TOKEN: &str = "CODEX_ACCESS_TOKEN";
 
 /// The variables an API key could be read from. The app-server reads

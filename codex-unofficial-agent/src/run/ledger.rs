@@ -39,10 +39,10 @@ pub enum State {
 ///
 /// The rules:
 ///
-/// 1. **One run's.** It is empty when a run is claimed, since
-///    [`clear`] empties it when a run ends. Messages enqueued from the
-///    claim on are entered as they come, and [`open`] puts the run's
-///    own message before them.
+/// 1. **One run's.** [`open`] empties it and enters the run's own
+///    message, before any enqueue can enter one, since an enqueue waits
+///    until the run's first app-server is up; [`clear`] empties it when
+///    the run ends.
 /// 2. **Entered under the writer lock, before the write**, so no echo
 ///    of Codex's can name a message that is not here.
 /// 3. **Its own lock, held for one change and never across a write**,
@@ -53,10 +53,11 @@ pub enum State {
 ///    it.
 static LEDGER: Mutex<Vec<Entry>> = Mutex::const_new(Vec::new());
 
-/// Enter the run's own message, not yet written, before every message
-/// enqueued since the claim.
+/// Begin a run's ledger with its own message, not yet written.
 pub async fn open(uuid: String, input: Vec<Value>) {
-    LEDGER.lock().await.insert(0, Entry { uuid, input, messages: Vec::new(), state: State::Held, echoed: false });
+    let mut ledger = LEDGER.lock().await;
+    ledger.clear();
+    ledger.push(Entry { uuid, input, messages: Vec::new(), state: State::Held, echoed: false });
 }
 
 /// Enter one message.

@@ -409,6 +409,11 @@ pub struct RateLimitsNotification {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RateLimitSnapshot {
+    /// Which of the credential's limits this is: `codex`, the general
+    /// one, or one of a model's own. None is the general one
+    /// (`codex-api/src/rate_limits.rs:52-62`).
+    #[serde(default)]
+    pub limit_id: Option<String>,
     /// The shorter window.
     #[serde(default)]
     pub primary: Option<RateLimitWindow>,
@@ -549,6 +554,23 @@ pub enum Item {
         /// How the sub-agents stand, by thread.
         #[serde(default)]
         agents_states: Value,
+    },
+    /// A sub-agent started, spoken to, interrupted or finished, as
+    /// Codex says it on the thread of the agent that reached it, under
+    /// the second version of its sub-agent tools
+    /// (`core/src/tools/handlers/multi_agents_v2.rs:44-52`).
+    #[serde(rename_all = "camelCase")]
+    SubAgentActivity {
+        /// `started`, `interacted`, `interrupted` or `completed`.
+        kind: String,
+        /// The sub-agent's thread.
+        agent_thread_id: String,
+        /// The sub-agent's place among the agents.
+        #[serde(default)]
+        agent_path: Option<String>,
+        /// Its model.
+        #[serde(default)]
+        model: Option<String>,
     },
     /// The history compacted.
     ContextCompaction {},

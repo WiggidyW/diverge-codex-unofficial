@@ -1,11 +1,14 @@
 //! Starting a run, and the chunk stream it becomes.
 
 use std::collections::HashSet;
+use std::sync::Arc;
 
 use diverge_sdk::container_proxy::inside::agent::run::request::Message;
 use diverge_sdk::provider::endpoints::containers::agents::run::server::response::{AgenticLoopChunk, user_parts};
 use futures_util::Stream;
 use serde_json::{Value, json};
+use tokio::sync::Mutex;
+use tokio::task::JoinHandle;
 use uuid::Uuid;
 
 use crate::agent::Agent;
@@ -13,7 +16,7 @@ use crate::appserver::protocol::{Item, Notification, TURN_START, TurnError, Turn
 use crate::appserver::server::{Connection, Event};
 use crate::claim::Claim;
 use crate::continuation;
-use crate::credentials::usage::{Usage, fullest};
+use crate::credentials::usage::{Limits, Usage};
 use crate::credentials::{Credential, Kind};
 use crate::keyring;
 
@@ -25,7 +28,70 @@ use super::launch::{self, Launched, Thread};
 use super::ledger;
 use super::notification;
 use super::write;
-use super::writer::{Open, WRITER, Writer};
+use super::writer::{self, Open, WRITER, Writer};
+
+/// The keyring reports a run has started, each a task, waited for when
+/// the run is settled: see [`Settlement::settle`].
+pub type Reports = Arc<Mutex<Vec<JoinHandle<()>>>>;
+
+/// A run, held from its claim to its settlement. Whoever holds it holds
+/// the run lock. The rules:
+///
+/// 1. **It opens the run at the claim**: the ledger emptied, and the
+///    writer set between app-servers, so an enqueue waits for the run's
+///    first app-server rather than being refused.
+/// 2. **It is settled once everything of the run is done**, the
+///    conversation's harvest among it: the run closed, every report the
+///    run started waited for, last, and only then the lock released.
+///    So no run begins while the last one's harvest or reports are
+///    still under way.
+/// 3. **Dropped instead, as when the caller leaves**, it settles all
+///    the same, on a task, since [`Drop`] cannot await: the claim is
+///    marked settling first, so a request landing meanwhile waits for
+///    the settlement rather than being refused. The reports are not
+///    waited for then; each is tried once wherever it is.
+pub struct Settlement {
+    claim: Option<Claim>,
+    reports: Reports,
+}
+
+impl Settlement {
+    /// Open the run held by `claim`: rule 1.
+    pub async fn open(claim: Claim) -> Settlement {
+        ledger::clear().await;
+        writer::set(&mut *WRITER.lock().await, Writer::Between);
+        Settlement { claim: Some(claim), reports: Arc::new(Mutex::new(Vec::new())) }
+    }
+
+    /// Where the run puts the reports it starts.
+    pub fn reports(&self) -> Reports {
+        self.reports.clone()
+    }
+
+    /// Settle the run: rule 2.
+    pub async fn settle(mut self) {
+        close().await;
+        let reports = std::mem::take(&mut *self.reports.lock().await);
+        for report in reports {
+            let _ = report.await;
+        }
+        drop(self.claim.take());
+    }
+}
+
+impl Drop for Settlement {
+    /// Rule 3.
+    fn drop(&mut self) {
+        let Some(claim) = self.claim.take() else {
+            return;
+        };
+        claim.settling();
+        tokio::spawn(async move {
+            close().await;
+            drop(claim);
+        });
+    }
+}
 
 /// Why a run could not start: said as the request's own failure, with
 /// no stream.
@@ -43,67 +109,50 @@ pub enum Refused {
 /// `credentials`, on the conversation's thread `thread`, or on a new
 /// one where there is none; hand it the run's message, `input`, made of
 /// `messages`; and return the RUN AS A STREAM, which whoever consumes
-/// it drives. `audio` is whether the messages have audio.
+/// it drives. `audio` is whether the messages have audio. The reports
+/// the run starts go in `reports`.
 ///
-/// One run at a time: the caller holds the [`Claim`], and has set the
-/// writer between app-servers, so an enqueue arriving from the claim
-/// on is held for the run. The run's settlement releases both: see
-/// [`Teardown`].
-///
-/// Everything before the stream is the request's: a failure here is
-/// [`Refused`], and the run is closed again.
+/// The caller holds the run's [`Settlement`], and settles it however
+/// this ends. Everything before the stream is the request's: a failure
+/// here is [`Refused`], and the app-server is stopped.
 pub async fn start(
     agent: Agent,
     thread: Option<String>,
     messages: Vec<Message>,
     input: Vec<Value>,
     audio: bool,
-    claim: Claim,
+    reports: Reports,
     credentials: Vec<Credential>,
 ) -> Result<impl Stream<Item = Result<AgenticLoopChunk, Error>> + Send, Refused> {
     let mut credentials = credentials.into_iter();
     let Some(credential) = credentials.next() else {
-        close().await;
         return Err(Refused::Launch("the run has no credential to try".to_owned()));
     };
     ledger::open(Uuid::new_v4().to_string(), input).await;
-    // No app-server is up: whatever SQLite directory is left is an
-    // abandoned run's.
-    let _ = tokio::fs::remove_dir_all(launch::SQLITE_ROOT).await;
     let resumed = thread.is_some();
-    let launched = match launch::launch(&agent, &credential, &thread.map_or(Thread::Start, Thread::Resume)).await {
-        Ok(launched) => launched,
-        Err(error) => {
-            close().await;
-            return Err(Refused::Launch(error));
-        }
-    };
-    continuation::remember(launched.thread_id.clone()).await;
+    let launched = launch::launch(&agent, &credential, &thread.map_or(Thread::Start, Thread::Resume)).await.map_err(Refused::Launch)?;
     if audio && hearing::hears().await != Some(true) {
         launched.process.stop(&launched.connection).await;
-        close().await;
         return Err(Refused::Deaf);
     }
-    // The run's message, and whatever was enqueued since the claim,
-    // written; then the run is open.
-    let refusals = {
-        let mut writer = WRITER.lock().await;
+    // The run's message written, alone, since no enqueue is taken
+    // before the writer opens; then the run is open.
+    {
+        let mut held = WRITER.lock().await;
         let mut open = Open { connection: launched.connection.clone(), thread_id: launched.thread_id.clone(), turn: None };
-        let refusals = write::held(&mut open).await;
+        let refusal = write::held(&mut open).await.into_iter().next();
         if open.turn.is_none() {
-            drop(writer);
-            launched.process.stop(&launched.connection).await;
-            close().await;
-            return Err(match refusals.into_iter().next() {
+            drop(held);
+            let stderr = launched.process.stop(&launched.connection).await;
+            return Err(match refusal {
                 Some(refusal) => Refused::Message(refusal),
-                None => Refused::Launch("codex exited before it took the run's message".to_owned()),
+                None => Refused::Launch(format!("codex exited before it took the run's message: {stderr}")),
             });
         }
-        *writer = Writer::Open(open);
-        refusals
-    };
-    let run = Run { agent, credential, credentials, resumed, reports: Vec::new(), progressed: false };
-    Ok(read(launched, claim, messages, refusals, run))
+        writer::set(&mut held, Writer::Open(open));
+    }
+    let run = Run { agent, credential, credentials, resumed, reports, progressed: false };
+    Ok(read(launched, messages, run))
 }
 
 /// What a run carries from one app-server to the next.
@@ -117,11 +166,28 @@ struct Run {
     /// Whether the run began on a thread there was, rather than a new
     /// one.
     resumed: bool,
-    /// The reports started, each a task: see [`reported`].
-    reports: Vec<tokio::task::JoinHandle<()>>,
+    /// The reports started: see [`Settlement::settle`].
+    reports: Reports,
     /// Whether the model has spoken in this run: what a failure is
     /// told to the keyring as, partial or up front.
     progressed: bool,
+}
+
+impl Run {
+    /// Tell the keyring what became of the credential in hand, on a task
+    /// of its own: the run does not wait for it.
+    async fn report(&self, status: keyring::Status, partial: Option<bool>, usage: Option<Usage>) {
+        let report = keyring::Report {
+            kind: self.credential.kind,
+            id: self.credential.id,
+            model: self.agent.model.clone(),
+            status,
+            partial,
+            // An API key has no usage to report.
+            usage: if self.credential.kind == Kind::CodexApiKey { None } else { usage },
+        };
+        self.reports.lock().await.push(tokio::spawn(keyring::report(report)));
+    }
 }
 
 /// What one app-server's turn has said of failing, before it ends.
@@ -152,30 +218,20 @@ enum Ending {
 ///
 /// A failure is yielded as an `Err`, wherever it falls, and the consumer
 /// decides how bad it was by what follows: one that anything follows
-/// was news, and the one the stream ends on is the run's death.
+/// was news, and the one the stream ends on is the run's death. What
+/// Codex refused of a message enqueued into the run is news, and never
+/// a death: it is a non-fatal notification.
 ///
-/// # The end, graceful or not
+/// # The end
 ///
 /// The run ends when the conversation's thread has no turn running, no
 /// sub-agent's thread has one, nothing is held, and every message is in
 /// the conversation: see [`completed`]. Then the writer is closed, the
-/// app-server stopped and waited for, and the reports waited for. A
-/// stream DROPPED instead gets the same settlement: the runtime kills
-/// the app-server, and the [`Teardown`] guard, built outside the
-/// generator, settles the locks.
-fn read(
-    launched: Launched,
-    claim: Claim,
-    messages: Vec<Message>,
-    refusals: Vec<String>,
-    run: Run,
-) -> impl Stream<Item = Result<AgenticLoopChunk, Error>> + Send {
-    // Outside the generator, deliberately: a stream dropped before its
-    // first poll never runs a line of the body, but its captured locals
-    // still drop.
-    let teardown = Teardown { claim: Some(claim) };
+/// app-server stopped and waited for, and the stream ends. A stream
+/// DROPPED instead kills the app-server with it, and the caller's
+/// [`Settlement`] settles the run.
+fn read(launched: Launched, messages: Vec<Message>, run: Run) -> impl Stream<Item = Result<AgenticLoopChunk, Error>> + Send {
     async_stream::stream! {
-        let _teardown = teardown;
         let mut run = run;
         let Launched { mut connection, mut events, process, mut thread_id } = launched;
         let mut process = Some(process);
@@ -186,13 +242,10 @@ fn read(
                 yield Ok(chunk);
             }
         }
-        for refusal in refusals {
-            yield Err(Error::Refused(refusal));
-        }
         let mut convert = Convert::new(thread_id.clone());
         'run: loop {
-            // The usage this app-server last reported.
-            let mut usage: Option<Usage> = None;
+            // What this app-server has said of its token's limits.
+            let mut limits = Limits::default();
             let mut evidence = Evidence::default();
             // The sub-agents' threads with a turn running.
             let mut busy: HashSet<String> = HashSet::new();
@@ -224,15 +277,11 @@ fn read(
                         }
                     }
                     Notification::ItemCompleted(completed) => {
-                        // The echo: the message is in the conversation,
-                        // and its user parts are said here, once.
                         if completed.thread_id == thread_id
                             && let Item::UserMessage { client_id: Some(uuid), .. } = &completed.item
                         {
-                            for message in ledger::echoed(uuid).await {
-                                for chunk in user_parts(&message.key, message.content) {
-                                    yield Ok(chunk);
-                                }
+                            for chunk in echoed(uuid, &thread_id).await {
+                                yield Ok(chunk);
                             }
                         }
                         for chunk in convert.completed(&completed.thread_id, completed.item) {
@@ -251,11 +300,7 @@ fn read(
                             yield Ok(notification(json!({ "kind": "sub_agent", "error": error.error.message }), false));
                         }
                     }
-                    Notification::RateLimits(limits) => {
-                        if let Some(reported) = fullest(&limits.rate_limits) {
-                            usage = Some(reported);
-                        }
-                    }
+                    Notification::RateLimits(snapshot) => limits.read(&snapshot.rate_limits),
                     Notification::TurnCompleted(ended) if ended.thread_id == thread_id => {
                         let turn = ended.turn;
                         let failed = turn.status != TurnStatus::Completed;
@@ -263,24 +308,12 @@ fn read(
                         let failure = if failed { judge(error.as_ref()) } else { Failure::Other };
                         if failure != Failure::Other {
                             // Nothing of the failed turn's retries is
-                            // said. The credential is done with, and
-                            // the keyring is told, on a task of its
-                            // own: see [`reported`].
+                            // said. The credential is done with, and the
+                            // keyring is told.
                             evidence.retries.clear();
                             let limited = failure == Failure::Usage;
-                            run.reports.push(tokio::spawn(keyring::report(keyring::Report {
-                                kind: run.credential.kind,
-                                id: run.credential.id,
-                                model: run.agent.model.clone(),
-                                status: if limited { keyring::Status::UsageLimited } else { keyring::Status::AuthorizationFailure },
-                                partial: Some(run.progressed),
-                                // An API key has no usage to report.
-                                usage: match (run.credential.kind, limited) {
-                                    (Kind::CodexApiKey, _) => None,
-                                    (_, true) => Some(refused(usage)),
-                                    (_, false) => usage,
-                                },
-                            })));
+                            let usage = if limited { Some(limits.refused()) } else { limits.usage() };
+                            run.report(if limited { keyring::Status::UsageLimited } else { keyring::Status::AuthorizationFailure }, Some(run.progressed), usage).await;
                             yield Err(Error::Credential(Report {
                                 credential: run.credential.name(),
                                 failure,
@@ -299,7 +332,7 @@ fn read(
                         }
                         let (refusals, over) = completed(&turn.id, busy.is_empty()).await;
                         for refusal in refusals {
-                            yield Err(Error::Refused(refusal));
+                            yield Ok(refused(refusal));
                         }
                         if over {
                             ending = Ending::Over;
@@ -341,38 +374,45 @@ fn read(
                     // A run that ended well tells the keyring so, with
                     // the usage it saw, for the next run to be ordered
                     // by.
-                    run.reports.push(tokio::spawn(keyring::report(keyring::Report {
-                        kind: run.credential.kind,
-                        id: run.credential.id,
-                        model: run.agent.model.clone(),
-                        status: keyring::Status::Success,
-                        partial: None,
-                        usage: if run.credential.kind == Kind::CodexApiKey { None } else { usage },
-                    })));
+                    run.report(keyring::Status::Success, None, limits.usage()).await;
                     break 'run;
                 }
                 Ending::Exited => {
                     for retry in evidence.retries.drain(..) {
                         yield Ok(retry);
                     }
-                    let tail = match &process {
-                        Some(process) => process.tail().await,
+                    let stderr = match process.take() {
+                        Some(process) => process.stop(&connection).await,
                         None => String::new(),
                     };
-                    yield Err(Error::Exited(tail));
+                    yield Err(Error::Exited { stderr, error: evidence.terminal.take() });
                     break 'run;
                 }
                 Ending::Switch => {}
             }
-            // The switch: between app-servers the writer holds what is
-            // enqueued, so nothing is refused or lost.
-            *WRITER.lock().await = Writer::Between;
+            // The switch. With a credential left, the writer is between
+            // app-servers, and an enqueue waits for the next. With none,
+            // the run is over, and an enqueue is refused as closed: what
+            // the run said last is the credential's failure, its death.
+            let next = run.credentials.next();
+            writer::set(&mut *WRITER.lock().await, if next.is_some() { Writer::Between } else { Writer::Closed });
             if let Some(process) = process.take() {
                 process.stop(&connection).await;
             }
-            // With none left the run ends here, and what it said last
-            // is the credential's failure: its death.
-            let Some(next) = run.credentials.next() else {
+            // What Codex said after the failed turn, read to its end: a
+            // message it took into the conversation as the turn failed
+            // is echoed here, and not written again.
+            while let Some(event) = events.next().await {
+                if let Event::Notification(Notification::ItemCompleted(completed)) = event
+                    && completed.thread_id == thread_id
+                    && let Item::UserMessage { client_id: Some(uuid), .. } = &completed.item
+                {
+                    for chunk in echoed(uuid, &thread_id).await {
+                        yield Ok(chunk);
+                    }
+                }
+            }
+            let Some(next) = next else {
                 break 'run;
             };
             run.credential = next;
@@ -389,12 +429,11 @@ fn read(
             if launched.thread_id != thread_id {
                 thread_id = launched.thread_id;
                 convert.thread(thread_id.clone());
-                continuation::remember(thread_id.clone()).await;
             }
             match reopen(&connection, &thread_id).await {
                 Ok(refusals) => {
                     for refusal in refusals {
-                        yield Err(Error::Refused(refusal));
+                        yield Ok(refused(refusal));
                     }
                 }
                 Err(error) => {
@@ -403,14 +442,32 @@ fn read(
                 }
             }
         }
+        // What no call ever reached, said as the main thread's.
+        for chunk in convert.unreached() {
+            yield Ok(chunk);
+        }
         close().await;
         // Stopped, where nothing above stopped it.
         if let Some(process) = process.take() {
             process.stop(&connection).await;
         }
-        // Last of all: see [`reported`].
-        reported(std::mem::take(&mut run.reports)).await;
     }
+}
+
+/// A message of the run's is in the conversation, echoed on the
+/// thread `thread_id`: its user parts, each message's under its own
+/// key, said here, once. The thread is now the conversation's for
+/// good: Codex writes a thread's files when the first message enters
+/// it, and not before, so a thread is remembered only here.
+async fn echoed(uuid: &str, thread_id: &str) -> Vec<AgenticLoopChunk> {
+    continuation::remember(thread_id.to_owned()).await;
+    ledger::echoed(uuid).await.into_iter().flat_map(|message| user_parts(&message.key, message.content)).collect()
+}
+
+/// Codex refused a message enqueued into the run: news, never the run's
+/// death.
+fn refused(why: String) -> AgenticLoopChunk {
+    notification(json!({ "kind": "message", "error": format!("codex refused a message: {why}") }), false)
 }
 
 /// Carry the run to an app-server signed in with its next credential.
@@ -428,15 +485,23 @@ async fn carry(run: &Run, thread_id: &str) -> Result<Launched, String> {
     launch::launch(&run.agent, &run.credential, &thread).await
 }
 
-/// Open the run on a new app-server, under the writer lock: every held
-/// message written, or, with none held, an empty turn, which has the
-/// model answer what the conversation holds. A message that was in
-/// flight when the last credential failed is in the conversation, and
-/// is not sent again. What is returned is Codex's refusals of messages.
+/// Open the run on a new app-server, under the writer lock. What is
+/// returned is Codex's refusals of messages. The rules:
+///
+/// 1. **Every message not in the conversation is written**, the first
+///    beginning a turn.
+/// 2. **With none, an empty turn is begun**, which has the model answer
+///    what the conversation holds: the message that was in flight when
+///    the last credential failed entered the conversation before the
+///    model was asked, and is not sent again.
+/// 3. **Then the writer is open**, and every enqueue that waited goes
+///    on.
 async fn reopen(connection: &Connection, thread_id: &str) -> Result<Vec<String>, String> {
-    let mut writer = WRITER.lock().await;
+    let mut held = WRITER.lock().await;
     let mut open = Open { connection: connection.clone(), thread_id: thread_id.to_owned(), turn: None };
+    // Rule 1.
     let refusals = write::held(&mut open).await;
+    // Rule 2.
     if open.turn.is_none() {
         let response: TurnStartResponse = connection
             .request(TURN_START, TurnStartParams { thread_id, input: &[], client_user_message_id: None })
@@ -444,7 +509,8 @@ async fn reopen(connection: &Connection, thread_id: &str) -> Result<Vec<String>,
             .map_err(|error| format!("codex did not take up the conversation: {error}"))?;
         open.turn = Some(response.turn.id);
     }
-    *writer = Writer::Open(open);
+    // Rule 3.
+    writer::set(&mut held, Writer::Open(open));
     Ok(refusals)
 }
 
@@ -471,8 +537,8 @@ async fn running(turn: String) {
 /// 3. **The writer is closed under that same hold**, so no enqueue is
 ///    ever taken into a run that has ended.
 async fn completed(turn: &str, children_idle: bool) -> (Vec<String>, bool) {
-    let mut writer = WRITER.lock().await;
-    let Writer::Open(open) = &mut *writer else {
+    let mut held = WRITER.lock().await;
+    let Writer::Open(open) = &mut *held else {
         return (Vec::new(), false);
     };
     if open.turn.as_deref() == Some(turn) {
@@ -483,7 +549,7 @@ async fn completed(turn: &str, children_idle: bool) -> (Vec<String>, bool) {
     // Rule 2.
     if open.turn.is_none() && children_idle && ledger::settled().await {
         // Rule 3.
-        *writer = Writer::Closed;
+        writer::set(&mut held, Writer::Closed);
         return (refusals, true);
     }
     (refusals, false)
@@ -492,36 +558,15 @@ async fn completed(turn: &str, children_idle: bool) -> (Vec<String>, bool) {
 /// A sub-agent's thread ended its turn: whether the run is over, by
 /// [`completed`]'s rule 2, and closed, by its rule 3.
 async fn finished(children_idle: bool) -> bool {
-    let mut writer = WRITER.lock().await;
-    let Writer::Open(open) = &*writer else {
+    let mut held = WRITER.lock().await;
+    let Writer::Open(open) = &*held else {
         return false;
     };
     if open.turn.is_none() && children_idle && ledger::settled().await {
-        *writer = Writer::Closed;
+        writer::set(&mut held, Writer::Closed);
         return true;
     }
     false
-}
-
-/// Wait for every report the run started. The rules:
-///
-/// 1. **A report is started the moment a credential's turn is judged,
-///    and not waited for there.** The run goes on to its next
-///    credential at once.
-/// 2. **They are all waited for here, once, when everything else of
-///    the run is done**, however the run ended.
-/// 3. **Whether a report got through is not asked.** Each is tried
-///    once; one that failed is lost, and the run ends as it would have.
-async fn reported(reports: Vec<tokio::task::JoinHandle<()>>) {
-    for report in reports {
-        let _ = report.await;
-    }
-}
-
-/// The usage a token out of usage reports: what the run saw of it, or,
-/// where it saw no fraction, the token as full, since it is refusing.
-fn refused(usage: Option<Usage>) -> Usage {
-    Usage { used: usage.map_or(1.0, |usage| usage.used), resets_at: usage.and_then(|usage| usage.resets_at) }
 }
 
 /// Whether a chunk is the model speaking.
@@ -537,44 +582,10 @@ fn assistant(chunk: &AgenticLoopChunk) -> bool {
     )
 }
 
-/// The settlement: the run closed, its locks cleared one at a time.
-/// Idempotent: the graceful end runs it inline and [`Teardown`] runs it
-/// again.
-///
-/// The writer first: from then on every enqueue is refused as closed,
-/// so nothing is entered behind the ledger's clearing. Whoever waits to
-/// know whether the model hears audio looks again, and finds the run
-/// closed.
+/// The run closed: the writer first, so every enqueue from then on is
+/// refused as closed, and nothing is entered behind the ledger's
+/// clearing. Idempotent.
 pub async fn close() {
-    *WRITER.lock().await = Writer::Closed;
+    writer::set(&mut *WRITER.lock().await, Writer::Closed);
     ledger::clear().await;
-    hearing::closed();
-}
-
-/// Settles the run when the stream drops, however it drops, and THEN
-/// releases the run lock.
-///
-/// [`Drop`] cannot await, so the closing rides a spawned task; the
-/// graceful path makes it a no-op. Constructed before the generator and
-/// captured into it, so even a stream dropped unpolled still settles.
-/// The [`Claim`] rides with it and drops on that task's next line after
-/// the settlement, so the next run can only open once this one's locks
-/// are cleared; a request that lands meanwhile waits for the settlement
-/// rather than being refused, because the claim is marked settling
-/// before the task is spawned.
-struct Teardown {
-    claim: Option<Claim>,
-}
-
-impl Drop for Teardown {
-    fn drop(&mut self) {
-        let claim = self.claim.take();
-        if let Some(claim) = &claim {
-            claim.settling();
-        }
-        tokio::spawn(async move {
-            close().await;
-            drop(claim);
-        });
-    }
 }

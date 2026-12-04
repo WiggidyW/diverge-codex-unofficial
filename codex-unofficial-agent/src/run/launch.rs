@@ -1,11 +1,8 @@
 //! Starting one app-server, signed in with one credential, on the
 //! conversation's thread.
 
-use std::path::PathBuf;
-
 use serde_json::Value;
 use tokio::process::Command;
-use uuid::Uuid;
 
 use crate::agent::Agent;
 use crate::appserver::protocol::{
@@ -17,15 +14,6 @@ use crate::config::CODEX_HOME;
 use crate::credentials::Credential;
 
 use super::hearing;
-
-/// Where every app-server's SQLite directory is made, one each, by its
-/// own name. Emptied at the start of every run, when no app-server is
-/// up, so a directory an abandoned run left is not left for long.
-pub const SQLITE_ROOT: &str = "/tmp/diverge-codex-sqlite";
-
-/// The variable Codex reads its SQLite directory from
-/// (`state/src/lib.rs:149`).
-const SQLITE_HOME: &str = "CODEX_SQLITE_HOME";
 
 /// The name the harness gives itself: the originator Codex reports on
 /// every request it makes.
@@ -69,25 +57,21 @@ pub struct Launched {
 /// 3. **The thread there is is resumed, or a new one started.** One
 ///    that cannot be resumed is a failure, and never a new thread in
 ///    its place.
+/// 4. **Codex keeps its SQLite state in its home**, where it is not
+///    told otherwise: one for the container's life, shared by the
+///    app-servers that run one after another, and rebuilt from the
+///    conversation's files by the first after the container starts.
 pub async fn launch(agent: &Agent, credential: &Credential, thread: &Thread) -> Result<Launched, String> {
-    let sqlite_home = PathBuf::from(SQLITE_ROOT).join(Uuid::new_v4().to_string());
-    tokio::fs::create_dir_all(&sqlite_home).await.map_err(|error| format!("codex's SQLite directory could not be made: {error}"))?;
     let mut command = Command::new(server::PROGRAM);
-    command.arg("app-server").current_dir("/").env("CODEX_HOME", CODEX_HOME).env(SQLITE_HOME, &sqlite_home);
+    // Rule 4: no SQLite directory named.
+    command.arg("app-server").current_dir("/").env("CODEX_HOME", CODEX_HOME);
     // Rule 1.
     credential.give(&mut command);
-    let (connection, events, process) = match server::spawn(command, sqlite_home.clone()) {
-        Ok(spawned) => spawned,
-        Err(error) => {
-            let _ = tokio::fs::remove_dir_all(&sqlite_home).await;
-            return Err(format!("codex could not be started: {error}"));
-        }
-    };
+    let (connection, events, process) = server::spawn(command).map_err(|error| format!("codex could not be started: {error}"))?;
     match open(agent, credential, thread, &connection).await {
         Ok(thread_id) => Ok(Launched { connection, events, process, thread_id }),
         Err(error) => {
-            let tail = process.tail().await;
-            process.stop(&connection).await;
+            let tail = process.stop(&connection).await;
             Err(if tail.is_empty() { error } else { format!("{error}; codex said: {tail}") })
         }
     }
@@ -110,20 +94,24 @@ async fn open(agent: &Agent, credential: &Credential, thread: &Thread, connectio
     if let Some(api_key) = credential.api_key() {
         let _: Value = connection.request(LOGIN, LoginParams { r#type: "apiKey", api_key }).await.map_err(|error| format!("codex did not take the API key: {error}"))?;
     }
-    // Rule 2.
-    hearing::heard(hears(agent, connection).await).await;
-    // Rule 3.
-    let response: ThreadResponse = match thread {
+    // Rules 2 and 3, together: neither waits on the other.
+    let (hears, response) = tokio::join!(hears(agent, connection), take_up(agent, thread, connection));
+    hearing::heard(hears).await;
+    Ok(response?.thread.id)
+}
+
+/// Rule 3: the thread taken up.
+async fn take_up(agent: &Agent, thread: &Thread, connection: &Connection) -> Result<ThreadResponse, String> {
+    match thread {
         Thread::Resume(thread_id) => connection
             .request(THREAD_RESUME, ThreadResumeParams { thread_id, model: &agent.model, approval_policy: APPROVAL, sandbox: SANDBOX, exclude_turns: true })
             .await
-            .map_err(|error| format!("the conversation's thread {thread_id} could not be resumed: {error}"))?,
+            .map_err(|error| format!("the conversation's thread {thread_id} could not be resumed: {error}")),
         Thread::Start => connection
             .request(THREAD_START, ThreadStartParams { model: &agent.model, approval_policy: APPROVAL, sandbox: SANDBOX })
             .await
-            .map_err(|error| format!("a thread could not be started: {error}"))?,
-    };
-    Ok(response.thread.id)
+            .map_err(|error| format!("a thread could not be started: {error}")),
+    }
 }
 
 /// Whether the agent's model hears audio, by Codex's catalog: every

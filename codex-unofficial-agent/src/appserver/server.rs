@@ -1,7 +1,6 @@
 //! One Codex app-server: the process, and the connection to it.
 
 use std::collections::{HashMap, VecDeque};
-use std::path::PathBuf;
 use std::process::Stdio;
 use std::sync::Arc;
 
@@ -11,6 +10,7 @@ use serde_json::Value;
 use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader};
 use tokio::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command};
 use tokio::sync::{Mutex, mpsc, oneshot};
+use tokio::task::JoinHandle;
 
 use super::protocol::Notification;
 
@@ -76,6 +76,9 @@ pub struct RpcError {
 struct Pending {
     next: i64,
     waiting: HashMap<i64, oneshot::Sender<Result<Value, RpcError>>>,
+    /// Whether Codex's output has ended: no answer comes any more, so
+    /// a request is refused rather than awaited.
+    ended: bool,
 }
 
 /// The connection's two halves that any task may use: the stdin, and
@@ -116,6 +119,9 @@ impl Connection {
         let (sender, receiver) = oneshot::channel();
         let id = {
             let mut pending = self.shared.pending.lock().await;
+            if pending.ended {
+                return Err(Error::Closed);
+            }
             let id = pending.next;
             pending.next += 1;
             pending.waiting.insert(id, sender);
@@ -157,31 +163,25 @@ impl Connection {
     }
 }
 
-/// The app-server process: what is left to stop it, and what it
-/// leaves behind.
+/// The app-server process: what is left to stop it.
 pub struct Process {
     child: Child,
-    /// The SQLite directory the process was given, its own, removed
-    /// once it has exited.
-    sqlite_home: PathBuf,
-    /// The last lines Codex wrote to stderr.
-    tail: Arc<Mutex<VecDeque<String>>>,
+    /// The reader of Codex's stderr, which keeps its last lines.
+    stderr: JoinHandle<VecDeque<String>>,
 }
 
 impl Process {
     /// Stop the process: its stdin closed, and its exit waited for, so
     /// everything it keeps on disk is written before another process
-    /// reads it. Then its SQLite directory is removed. Nothing here
-    /// gives up waiting.
-    pub async fn stop(mut self, connection: &Connection) {
+    /// reads it. What is returned is the last lines it wrote to stderr,
+    /// joined, read to their end. Nothing here gives up waiting.
+    pub async fn stop(mut self, connection: &Connection) -> String {
         connection.close().await;
         let _ = self.child.wait().await;
-        let _ = tokio::fs::remove_dir_all(&self.sqlite_home).await;
-    }
-
-    /// The last lines Codex wrote to stderr, joined.
-    pub async fn tail(&self) -> String {
-        self.tail.lock().await.iter().cloned().collect::<Vec<_>>().join("\n")
+        match self.stderr.await {
+            Ok(tail) => tail.into_iter().collect::<Vec<_>>().join("\n"),
+            Err(_) => String::new(),
+        }
     }
 }
 
@@ -204,19 +204,18 @@ impl Events {
 ///
 /// The command is killed if it is dropped while running: an abandoned
 /// run leaves nothing behind.
-pub fn spawn(mut command: Command, sqlite_home: PathBuf) -> std::io::Result<(Connection, Events, Process)> {
+pub fn spawn(mut command: Command) -> std::io::Result<(Connection, Events, Process)> {
     command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
     let mut child = command.spawn()?;
     let stdin = child.stdin.take().expect("stdin piped above");
     let stdout = child.stdout.take().expect("stdout piped above");
     let stderr = child.stderr.take().expect("stderr piped above");
-    let shared = Arc::new(Shared { stdin: Mutex::new(Some(stdin)), pending: Mutex::new(Pending { next: 0, waiting: HashMap::new() }) });
+    let shared = Arc::new(Shared { stdin: Mutex::new(Some(stdin)), pending: Mutex::new(Pending { next: 0, waiting: HashMap::new(), ended: false }) });
     let connection = Connection { shared };
     let (sender, receiver) = mpsc::unbounded_channel();
     tokio::spawn(read(stdout, connection.clone(), sender));
-    let tail = Arc::new(Mutex::new(VecDeque::new()));
-    tokio::spawn(keep_tail(stderr, tail.clone()));
-    Ok((connection, Events { receiver }, Process { child, sqlite_home, tail }))
+    let stderr = tokio::spawn(keep_tail(stderr));
+    Ok((connection, Events { receiver }, Process { child, stderr }))
 }
 
 /// One line from Codex, as far as telling its kind goes
@@ -254,7 +253,8 @@ struct Incoming {
 ///    the events go to an unbounded channel: Codex is never held up
 ///    writing.
 /// 6. **When stdout ends**, every request still awaiting an answer is
-///    told the connection is closed, and the events end.
+///    told the connection is closed, every request after is refused as
+///    closed, the stdin is closed, and the events end.
 async fn read(stdout: ChildStdout, connection: Connection, events: mpsc::UnboundedSender<Event>) {
     let mut lines = BufReader::new(stdout).lines();
     while let Ok(Some(line)) = lines.next_line().await {
@@ -310,18 +310,30 @@ async fn read(stdout: ChildStdout, connection: Connection, events: mpsc::Unbound
         }
     }
     // Rule 6: the senders dropped, every wait ends.
-    connection.shared.pending.lock().await.waiting.clear();
+    {
+        let mut pending = connection.shared.pending.lock().await;
+        pending.ended = true;
+        pending.waiting.clear();
+    }
+    connection.close().await;
 }
 
 /// Keep the last [`TAIL`] lines of Codex's stderr, reading it to its
-/// end so Codex is never held up writing it.
-async fn keep_tail(stderr: ChildStderr, tail: Arc<Mutex<VecDeque<String>>>) {
-    let mut lines = BufReader::new(stderr).lines();
-    while let Ok(Some(line)) = lines.next_line().await {
-        let mut tail = tail.lock().await;
+/// end so Codex is never held up writing it. A line that is not UTF-8
+/// is kept as near as it reads.
+async fn keep_tail(stderr: ChildStderr) -> VecDeque<String> {
+    let mut reader = BufReader::new(stderr);
+    let mut tail = VecDeque::new();
+    let mut line = Vec::new();
+    while let Ok(read) = reader.read_until(b'\n', &mut line).await {
+        if read == 0 {
+            break;
+        }
         if tail.len() == TAIL {
             tail.pop_front();
         }
-        tail.push_back(line);
+        tail.push_back(String::from_utf8_lossy(&line).trim_end().to_owned());
+        line.clear();
     }
+    tail
 }
