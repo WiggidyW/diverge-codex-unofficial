@@ -100,8 +100,8 @@ up. The rest was unchanged. None of it has been run against Codex.
 
 | image | where | version | digest |
 |---|---|---|---|
-| the keyring | `registry.diverge.network/ronald/codex-unofficial-keyring` | 1.0.0 | not released yet |
-| the agent | `registry.diverge.network/ronald/codex-unofficial-agent` | 1.0.0 | not released yet |
+| the keyring | [`registry.diverge.network/ronald/codex-unofficial-keyring`](https://diverge.network/registry/ronald/codex-unofficial-keyring) | 1.0.0 | not released yet |
+| the agent | [`registry.diverge.network/ronald/codex-unofficial-agent`](https://diverge.network/registry/ronald/codex-unofficial-agent) | 1.0.0 | not released yet |
 
 Each is built for `linux/amd64` and `linux/arm64`. Each image's
 document states its arguments in full, with their schema:
