@@ -1,4 +1,6 @@
-//! Driving the run: the whole lifetime, as one stream of chunks.
+//! Driving the run through `codex exec`: the whole lifetime, as one
+//! stream of chunks. The run on Codex's app-server, in `run`, replaces
+//! it.
 //!
 //! [`run`] owns everything between the request and the end: the
 //! login made from the agent's method and its credential

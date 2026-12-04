@@ -13,7 +13,7 @@
 //! accepts (see [`main`]); `POST /register` is that value, told once
 //! for the container's life before any run — a run before it is
 //! refused — answered with the agent's dependencies. The run itself
-//! is [`run::run`]: the login made from the agent's method and its
+//! is [`exec::run`]: the login made from the agent's method and its
 //! credential, `config.toml` rendered from the
 //! agent, `codex exec --json` spawned per turn and its events
 //! converted into chunks, the thread resumed across turns and runs,
@@ -51,6 +51,7 @@ mod claim;
 mod config;
 mod content;
 mod continuation;
+mod exec;
 // The credentials, and their usage: read by the run once it is wired
 // in.
 #[allow(dead_code)]
@@ -66,7 +67,6 @@ mod registration;
 // parsed and never read is the completeness, not dead code.
 #[allow(dead_code)]
 mod response;
-mod run;
 
 use std::convert::Infallible;
 use std::io::Write as _;
@@ -86,7 +86,7 @@ use serde_json::Value;
 use crate::agent::Agent;
 use crate::claim::Claim;
 use crate::queue::{Closed, QUEUE};
-use crate::run::notification;
+use crate::exec::notification;
 
 /// A refusal: the status, and a JSON reason.
 type Refusal = (StatusCode, Json<Value>);
@@ -257,7 +257,7 @@ async fn run(
         }
     };
 
-    let mut items = Box::pin(run::run(
+    let mut items = Box::pin(exec::run(
         pool,
         agent,
         request.messages,
