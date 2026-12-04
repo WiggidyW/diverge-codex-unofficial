@@ -22,7 +22,8 @@
   "memory": 134217728,
   "disk": 268435456,
   "mode": "lazy",
-  "scope": "template"
+  "scope": "template",
+  "api": true
 }
 ---
 # Codex keyring (unofficial)

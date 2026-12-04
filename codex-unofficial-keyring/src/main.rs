@@ -2,9 +2,10 @@
 //! the Codex agents sign in with, and the tools that keep them.
 //!
 //! The keyring holds one OpenAI API key and any number of Codex
-//! access tokens, in its template's database. It serves four tools,
-//! [`tools`]: one sets the key, and three list, add and delete the
-//! tokens. No tool returns a credential.
+//! access tokens, in its template's database. It serves six tools,
+//! [`tools`]: one sets the key, three list, add and delete the
+//! tokens, and two list the runs made on a credential. No tool
+//! returns a credential.
 //!
 //! It takes one argument: the image digest of the Codex agent. Every
 //! request it receives carries the caller the daemon attested, and an
@@ -14,7 +15,8 @@
 //! The program is an HTTP server on the container's loopback, at the
 //! port [`diverge_sdk::container_proxy::inside::port()`] names, and
 //! the proxy beside it is its only caller: `POST /register` once,
-//! and the MCP server at `/mcp`. `--schema`, the program's one
+//! the MCP server at `/mcp`, and the API a Codex agent signs in
+//! through, beneath `/api`: see [`api`]. `--schema`, the program's one
 //! argument, prints the JSON Schema of the arguments it takes, which
 //! is the `schema` of the image's `/.diverge/DIVERGE.md` frontmatter.
 //!
@@ -24,6 +26,7 @@
 //! the program starts. So the daemon and the database are each
 //! reached when a call first needs them, and kept.
 
+mod api;
 mod arguments;
 mod caller;
 mod daemon;
@@ -87,6 +90,9 @@ fn schema() {
 /// connection and the database pool are each made once.
 async fn serve() {
     let server = Server::default();
+    // The API's routes share the tools' state: one daemon connection
+    // and one database pool for the container.
+    let state = server.state();
     // No session ends for being idle, and none for being slow to
     // begin. rmcp's defaults end a session after five minutes in
     // which neither side sent anything, and one that is not
@@ -100,6 +106,9 @@ async fn serve() {
     let mcp = StreamableHttpService::new(move || Ok(server.clone()), Arc::new(sessions), StreamableHttpServerConfig::default());
     let app = axum::Router::new()
         .route("/register", axum::routing::post(register::register))
+        .route(api::CREDENTIALS, axum::routing::post(api::credentials))
+        .route(api::REPORTS, axum::routing::post(api::reports))
+        .with_state(state)
         .nest_service("/mcp", mcp);
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", diverge_sdk::container_proxy::inside::port())).await.expect("the port could not be bound");
     axum::serve(listener, app).await.expect("the server stopped unexpectedly");
