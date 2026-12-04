@@ -26,15 +26,17 @@
 //!   threads, and the agent keeps one thread for its life.
 //! - SKILLS: mounts; a directory under Codex's skills path is a skill,
 //!   and no switch decides it.
+//! - A CHOICE OF REASONING SUMMARY: `reasoning_summary` is on or off.
+//!   On is `auto`, which OpenAI resolves to the most detailed summary a
+//!   model offers; `concise` and `detailed` would only offer less, or
+//!   be refused by a model without them.
 
 mod agent;
 mod effort;
-mod summary;
 mod verbosity;
 mod web_search;
 
 pub use agent::*;
 pub use effort::*;
-pub use summary::*;
 pub use verbosity::*;
 pub use web_search::*;

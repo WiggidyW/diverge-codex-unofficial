@@ -22,8 +22,8 @@
         "$ref": "#/$defs/Effort"
       },
       "reasoning_summary": {
-        "description": "How much of its reasoning the model says out loud:\n`model_reasoning_summary`. What the stream's reasoning chunks\ncarry. See [`Summary`].",
-        "$ref": "#/$defs/Summary"
+        "description": "Whether the model's reasoning is shown: Codex's\n`model_reasoning_summary`, `auto` when `true`, the most detailed\nsummary OpenAI gives of the model's reasoning, and `none` when\n`false`. What the stream's reasoning chunks carry.",
+        "type": "boolean"
       },
       "verbosity": {
         "description": "How long the model's answers run: `model_verbosity`. See\n[`Verbosity`].",
@@ -109,31 +109,6 @@
             "description": "Reasoning that persists, where a model has it.",
             "type": "string",
             "const": "persistent"
-          }
-        ]
-      },
-      "Summary": {
-        "description": "How much of its reasoning the model says out loud: Codex's\n`model_reasoning_summary`. What the run's reasoning chunks carry:\nthe summary, or, where a model gives none and Codex shows the\nreasoning itself, the reasoning.",
-        "oneOf": [
-          {
-            "description": "The model decides.",
-            "type": "string",
-            "const": "auto"
-          },
-          {
-            "description": "Short.",
-            "type": "string",
-            "const": "concise"
-          },
-          {
-            "description": "Long.",
-            "type": "string",
-            "const": "detailed"
-          },
-          {
-            "description": "No summary: the reasoning chunks stay empty.",
-            "type": "string",
-            "const": "none"
           }
         ]
       },
@@ -583,7 +558,7 @@ Every argument is required. A template's arguments:
   "model": "the model to run",
   "keyring_manager": false,
   "effort": "medium",
-  "reasoning_summary": "auto",
+  "reasoning_summary": true,
   "verbosity": "medium",
   "web_search": "disabled",
   "sub_agents": false,
@@ -598,8 +573,9 @@ Every argument is required. A template's arguments:
 - **`effort`**: how much effort the model spends reasoning. One of
   `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`, `ultra`,
   `persistent`. A model takes the ones it has.
-- **`reasoning_summary`**: how much of its reasoning the model says.
-  One of `auto`, `concise`, `detailed`, `none`.
+- **`reasoning_summary`**, `true` or `false`: whether you see the
+  model's reasoning. `true` shows the most detailed summary of it
+  OpenAI gives for the model. `false` shows none.
 - **`verbosity`**: how long the model's answers run. One of `low`,
   `medium`, `high`.
 - **`web_search`**: whether Codex may search the web. One of

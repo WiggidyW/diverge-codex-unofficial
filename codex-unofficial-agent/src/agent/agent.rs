@@ -4,7 +4,7 @@ use diverge_sdk::shared::containers::dependencies::Template;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use super::{Effort, Summary, Verbosity, WebSearch};
+use super::{Effort, Verbosity, WebSearch};
 
 /// An agent running against Codex.
 ///
@@ -26,10 +26,11 @@ pub struct Agent {
     /// How much effort the model spends reasoning:
     /// `model_reasoning_effort`. See [`Effort`].
     pub effort: Effort,
-    /// How much of its reasoning the model says out loud:
-    /// `model_reasoning_summary`. What the stream's reasoning chunks
-    /// carry. See [`Summary`].
-    pub reasoning_summary: Summary,
+    /// Whether the model's reasoning is shown: Codex's
+    /// `model_reasoning_summary`, `auto` when `true`, the most detailed
+    /// summary OpenAI gives of the model's reasoning, and `none` when
+    /// `false`. What the stream's reasoning chunks carry.
+    pub reasoning_summary: bool,
     /// How long the model's answers run: `model_verbosity`. See
     /// [`Verbosity`].
     pub verbosity: Verbosity,

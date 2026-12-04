@@ -18,7 +18,7 @@ The agent's template arguments, every one required:
   "model": "the model to run",
   "keyring_manager": false,
   "effort": "medium",
-  "reasoning_summary": "auto",
+  "reasoning_summary": true,
   "verbosity": "medium",
   "web_search": "disabled",
   "sub_agents": false,
@@ -32,7 +32,7 @@ The agent's template arguments, every one required:
 | `model` | The model to run. |
 | `keyring_manager` | Whether the agent itself may change the credentials in its keyring. |
 | `effort` | How much effort the model spends reasoning: Codex's `model_reasoning_effort`. |
-| `reasoning_summary` | How much of its reasoning the model says: `model_reasoning_summary`. |
+| `reasoning_summary` | Whether the model's reasoning is shown: Codex's `model_reasoning_summary`, `auto` when `true` (the most detailed summary OpenAI gives for the model) and `none` when `false`. |
 | `verbosity` | How long the model's answers run: `model_verbosity`. |
 | `web_search` | Whether Codex may search the web: `web_search`. |
 | `sub_agents` | Whether the model may start sub-agents. |

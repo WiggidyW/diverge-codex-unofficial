@@ -4,7 +4,8 @@
 //! always sets, and nothing else. The rules:
 //!
 //! 1. **The agent's knobs**: the model, its reasoning effort and
-//!    summary, its verbosity, and web search.
+//!    summary, its verbosity, and web search. The summary is `auto`,
+//!    the most detailed a model offers, or `none`.
 //! 2. **No one is there to approve, and the container is the
 //!    sandbox**: approval `never`, sandbox `danger-full-access`.
 //! 3. **No credential is kept on disk**: the credentials store is
@@ -28,7 +29,7 @@ use std::io;
 
 use serde::Serialize;
 
-use crate::agent::{Agent, Effort, Summary, Verbosity, WebSearch};
+use crate::agent::{Agent, Effort, Verbosity, WebSearch};
 
 /// Codex's home: its config, and the conversation's rollouts.
 pub const CODEX_HOME: &str = "/root/.codex";
@@ -45,7 +46,7 @@ pub const DIVERGE: &str = "diverge";
 struct Config<'a> {
     model: &'a str,
     model_reasoning_effort: Effort,
-    model_reasoning_summary: Summary,
+    model_reasoning_summary: &'static str,
     model_verbosity: Verbosity,
     web_search: WebSearch,
     hide_agent_reasoning: bool,
@@ -104,7 +105,7 @@ pub fn render(agent: &Agent) -> Result<String, toml::ser::Error> {
         // Rule 1.
         model: &agent.model,
         model_reasoning_effort: agent.effort,
-        model_reasoning_summary: agent.reasoning_summary,
+        model_reasoning_summary: if agent.reasoning_summary { "auto" } else { "none" },
         model_verbosity: agent.verbosity,
         web_search: agent.web_search,
         hide_agent_reasoning: false,
