@@ -2,10 +2,10 @@
 //! the Codex agents sign in with, and the tools that keep them.
 //!
 //! The keyring holds one OpenAI API key and any number of Codex
-//! access tokens, in its template's database. It serves six tools,
-//! [`tools`]: one sets the key, three list, add and delete the
-//! tokens, and two list the runs made on a credential. No tool
-//! returns a credential.
+//! access tokens, in its compartment of the scope `template`. It
+//! serves six tools, [`tools`]: one sets the key, three list, add and
+//! delete the tokens, and two list the runs made on a credential. No
+//! tool returns a credential.
 //!
 //! It takes one argument: the image digest of the Codex agent. Every
 //! request it receives carries the caller the daemon attested, and an

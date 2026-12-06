@@ -1,5 +1,5 @@
 //! The continuation: the conversation's thread, and its rollout files,
-//! in the agent's `instance` database.
+//! in the agent's compartment of the scope `instance`.
 //!
 //! Codex keeps a conversation as a THREAD: append-only JSONL rollouts
 //! under `$CODEX_HOME/sessions/YYYY/MM/DD/rollout-<ts>-<thread_id>

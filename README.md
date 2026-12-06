@@ -53,7 +53,8 @@ agent's keyring: see "Credentials, and how a run chooses one".
   stopped, its exit waited for, when the run ends. Nothing stays up
   between runs.
 - **One agent, one conversation.** The conversation is a Codex thread,
-  kept as its rollout files in the agent's `instance` database, and
+  kept as its rollout files in the agent's compartment of the scope
+  `instance`, and
   every run resumes it. Codex keeps its SQLite state in its home, one
   for the container's life; the first app-server after the container
   starts rebuilds it from the rollouts.
@@ -155,7 +156,7 @@ in Codex's source when the pin moves:
   Codex. It declares the keyring as its dependency by itself.
 - **`codex-unofficial-keyring`** is the agent's keyring: a dependency
   tool that holds one OpenAI API key and any number of Codex access
-  tokens, in its template's database.
+  tokens, in its compartment of the scope `template`.
 
 ### The keyring
 

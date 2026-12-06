@@ -15,7 +15,8 @@
 //! keyring. The run itself is [`run`]: Codex's app-server, signed in
 //! with a credential the keyring hands it, on the conversation's
 //! thread, whose rollouts are the continuation in the agent's
-//! database, reached through the proxy's loopback pgwire.
+//! compartment of the scope `instance`, reached through the proxy's
+//! loopback pgwire.
 //!
 //! # Nothing of the proxy's before a request
 //!
@@ -153,7 +154,7 @@ async fn serve() {
 /// on every refusal below and otherwise by the run's settlement; a
 /// request that lands while a settlement is still running waits for it
 /// and is never refused); no message, or content this agent cannot
-/// take (`400`); a database that will not answer, or a continuation
+/// take (`400`); a compartment that will not answer, or a continuation
 /// that will not restore (`500`); a config that will not write
 /// (`500`); a keyring that will not answer, or holds nothing to try
 /// (`500`); an app-server that will not start, sign in, or take up the
@@ -168,7 +169,7 @@ async fn serve() {
 /// the last one held when the stream ends is the fatal last chunk.
 /// When the stream ends cleanly, or fatally after the model had spoken
 /// (on any thread), the conversation's files are harvested into the
-/// agent's database; a harvest that cannot happen is a fatal
+/// agent's compartment of the scope `instance`; a harvest that cannot happen is a fatal
 /// notification. Then the run is settled: the keyring's reports waited
 /// for, last, and the run lock released. A caller that leaves mid-stream
 /// leaves the run to settle itself.
@@ -177,7 +178,8 @@ async fn run(
     Json(request): Json<diverge_sdk::container_proxy::inside::agent::run::request::Request>,
 ) -> Result<Sse<impl Stream<Item = Result<Event, Infallible>>>, Refusal> {
     // The run is a chat run, or it is refused: this agent's image
-    // declares no structured decisions, so a decision is never taken.
+    // declares no structured decisions, so a decision is never taken;
+    // and it never asks for a run of its own, so none is taken.
     // Refused before anything is claimed, so nothing is to undo.
     let request = match request {
         diverge_sdk::container_proxy::inside::agent::run::request::Request::Chat { messages } => enqueue::request::Request { messages },
@@ -187,6 +189,15 @@ async fn run(
                 Json(serde_json::json!({
                     "kind": "content",
                     "error": "structured decisions are not supported by this agent",
+                })),
+            ));
+        }
+        diverge_sdk::container_proxy::inside::agent::run::request::Request::Autonomous => {
+            return Err((
+                StatusCode::BAD_REQUEST,
+                Json(serde_json::json!({
+                    "kind": "autonomous",
+                    "error": "this agent never asks for a run of its own",
                 })),
             ));
         }
@@ -223,7 +234,7 @@ async fn run(
     // and each step needs the one before it to have answered.
     let pool = match sqlx::postgres::PgPoolOptions::new()
         .max_connections(1)
-        .connect(&client.postgres_url(diverge_sdk::container_proxy::inside::Database::Instance))
+        .connect(&client.postgres_url(diverge_sdk::container_proxy::inside::Scope::Instance))
         .await
     {
         Ok(pool) => pool,
@@ -461,7 +472,7 @@ async fn refuse(settlement: run::Settlement, status: StatusCode, message: Value)
 }
 
 /// Save the conversation: the thread's files, as the run left them,
-/// into the agent's database. A harvest that cannot happen is the fatal
+/// into the agent's compartment of the scope `instance`. A harvest that cannot happen is the fatal
 /// notification the stream ends on.
 async fn harvest(pool: &PgPool) -> Result<(), AgenticLoopChunk> {
     continuation::harvest(pool).await.map_err(|error| notification(error.message(), true))
