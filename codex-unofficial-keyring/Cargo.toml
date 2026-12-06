@@ -4,7 +4,7 @@ description = "An unofficial Diverge tool container: the keyring that holds the 
 publish = false
 # The image's version: what its release is tagged, beside `latest`. The
 # two images are released apart, so each has its own.
-version = "1.0.0"
+version = "1.0.1"
 edition.workspace = true
 authors.workspace = true
 license.workspace = true
@@ -32,7 +32,7 @@ serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "1.0.154", features = ["preserve_order"] }
 # What an access token is told apart by in the store.
 sha2 = "0.11.1"
-# The credentials' store: the tool's template database, through the
-# proxy's loopback pgwire.
+# The credentials' store: the tool's compartment of the scope
+# `template`, through the proxy's loopback pgwire.
 sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "tls-rustls", "postgres"] }
 tokio = { version = "1.54.1", default-features = false, features = ["macros", "net", "rt-multi-thread", "sync"] }

@@ -13,4 +13,4 @@ repository = "https://github.com/WiggidyW/diverge-codex-unofficial"
 
 [workspace.dependencies]
 # The Diverge SDK, from crates.io.
-diverge-sdk = { version = "1.0.2" }
+diverge-sdk = { version = "1.0.3" }
