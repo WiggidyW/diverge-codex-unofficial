@@ -219,7 +219,7 @@ in Codex's source when the pin moves:
 | image | where | version | digest |
 |---|---|---|---|
 | the keyring | [`registry.diverge.network/ronald/codex-unofficial-keyring`](https://diverge.network/registry/ronald/codex-unofficial-keyring) | 1.0.1 | `sha256:e2b19f8311321f338d9b9189db4ad90b895db3ff11a0939503c6290c1d313007` |
-| the agent | [`registry.diverge.network/ronald/codex-unofficial-agent`](https://diverge.network/registry/ronald/codex-unofficial-agent) | 1.0.0 | `sha256:6bc70e11cbfa58b3bce24bed085853739616ae261470fcf40461e15f0d969bdd` |
+| the agent | [`registry.diverge.network/ronald/codex-unofficial-agent`](https://diverge.network/registry/ronald/codex-unofficial-agent) | 1.0.1 | `sha256:328ea1e78c977046d08113f6ee69925c8d51d6f12b304285065be0cc24fce62e` |
 
 Each is built for `linux/amd64` and `linux/arm64`. Each image's
 document states its arguments in full, with their schema:
