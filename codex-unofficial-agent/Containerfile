@@ -82,7 +82,8 @@ COPY third_party/codex /usr/share/doc/codex
 
 COPY --from=build /build/target/release/codex-unofficial-agent /usr/local/bin/codex-unofficial-agent
 
-# The image's arguments schema and its description, read by the proxy.
+# The image's arguments schema and its description, read by the proxy,
+# and its icons, read by the registry when the image is pushed.
 COPY codex-unofficial-agent/.diverge /.diverge
 
 # The harness's own server, on the loopback: 8080, or whatever `PORT`
