@@ -38,8 +38,8 @@ const REPOSITORY: &str = "ronald/codex-unofficial-keyring";
 /// it. It is the agent's own to state, and no argument: an agent's
 /// image and its keyring's are released as a pair, the keyring first,
 /// and this is set to what that release published before the agent
-/// is released. Version 1.0.1.
-const KEYRING_DIGEST: &str = "sha256:e2b19f8311321f338d9b9189db4ad90b895db3ff11a0939503c6290c1d313007";
+/// is released. Version 1.0.2.
+const KEYRING_DIGEST: &str = "sha256:108815877d67675259b6937ee1b8c8b2046462f49933173701d0d1ce4adad214";
 
 /// The tool template the agent declares: the keyring's image, with
 /// nothing beyond what the image needs, no mount, and as its one
