@@ -3,10 +3,9 @@
 //! This is what the `arguments` on the container's request must be,
 //! and every type here derives its JSON Schema so `--schema` can print
 //! it: [`schemars::schema_for!`] over [`Agent`] is the whole document,
-//! carried by the image's `/.diverge/DIVERGE.md`. One member is not this
-//! image's to define: `dependencies`, each a dependency tool template
-//! exactly as the SDK's `shared::containers::dependencies::Template`
-//! states one.
+//! carried by the image's `/.diverge/DIVERGE.md`. No member names a
+//! tool: the agent declares its keyring and nothing else, and every
+//! other tool it is served is one its record lists on the daemon.
 //!
 //! Codex (OpenAI's Codex CLI) is an agent harness in its own right,
 //! driven here as `codex app-server` with a `config.toml` the harness

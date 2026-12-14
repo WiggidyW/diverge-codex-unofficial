@@ -20,7 +20,7 @@ pub fn registered() -> Option<&'static Arguments> {
 }
 
 /// What the tool asks of the daemon: over the templates of the agents
-/// it is attached to, and no other template, `get` and `arguments`.
+/// that have it, and no other template, `get` and `arguments`.
 /// It reads one thing of one kind of template: whether a Codex
 /// agent's says it may manage the credentials. See
 /// [`caller`](crate::caller).

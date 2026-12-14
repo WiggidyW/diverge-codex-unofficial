@@ -1,6 +1,6 @@
 //! The agent's keyring: as it declares it, and as it asks it.
 //!
-//! The keyring is the agent's dependency tool, a container beside it
+//! The keyring is the tool the agent declares, a container beside it
 //! and shared with every agent of the same image, which holds what
 //! Codex signs in with. The agent declares it at its
 //! registration ([`declare`]), asks it at the start of every run for
@@ -9,14 +9,14 @@
 //! through the daemon.
 
 use diverge_sdk::container_proxy::inside::Client;
-use diverge_sdk::daemon::endpoints::dependency_tools::api;
-use diverge_sdk::daemon::endpoints::dependency_tools::api::server::response::Frame;
+use diverge_sdk::daemon::endpoints::tools::api;
+use diverge_sdk::daemon::endpoints::tools::api::server::response::Frame;
 use diverge_sdk::daemon::reference;
 use diverge_sdk::shared::canonical;
 use diverge_sdk::shared::containers::api::request::Head;
 use diverge_sdk::shared::containers::dependencies::Template;
 use diverge_sdk::shared::containers::request::{Image, Reference};
-use diverge_sdk::shared::permission::{Grant, dependency_tools};
+use diverge_sdk::shared::permission::{Grant, tools};
 use diverge_sdk::wire::client::handle::Handle;
 use futures_util::StreamExt as _;
 use serde::{Deserialize, Serialize};
@@ -41,13 +41,13 @@ const REPOSITORY: &str = "ronald/codex-unofficial-keyring";
 /// is released. Version 1.0.1.
 const KEYRING_DIGEST: &str = "sha256:e2b19f8311321f338d9b9189db4ad90b895db3ff11a0939503c6290c1d313007";
 
-/// The dependency the agent declares: the keyring's image, with
+/// The tool template the agent declares: the keyring's image, with
 /// nothing beyond what the image needs, no mount, and as its one
 /// argument the digest of the agent's own image, `own`, which the
 /// agent is told at its registration.
 ///
-/// The keyring is of scope `template`, so every agent that declares
-/// it with the same argument shares one: every agent of this image,
+/// The keyring is of scope `template`, so every agent that has it
+/// with the same argument shares one: every agent of this image,
 /// whatever its template. That is what makes the credentials in it
 /// shared. An agent of another image declares another.
 ///
@@ -72,11 +72,11 @@ fn dependency(own: &Image) -> Template {
 
 /// The keyring, as the daemon's requests name it, kept at the one
 /// registration.
-static KEYRING: OnceCell<reference::Dependency> = OnceCell::const_new();
+static KEYRING: OnceCell<reference::Tool> = OnceCell::const_new();
 
-/// Declare the keyring: the dependency of [`dependency`], and with it
+/// Declare the keyring: the template of [`dependency`], and with it
 /// the name the agent asks the daemon for it by, kept for the
-/// requests to come. The name is the dependency template's id, as the
+/// requests to come. The name is the tool template's id, as the
 /// daemon makes it: the lowercase hexadecimal SHA-256 of the
 /// canonical bytes of the template as it is hashed, its image's
 /// references absent. The keyring's image is of scope `template`, so
@@ -84,14 +84,14 @@ static KEYRING: OnceCell<reference::Dependency> = OnceCell::const_new();
 pub fn declare(own: &Image) -> Result<Template, serde_json::Error> {
     let template = dependency(own);
     let id: String = Sha256::digest(canonical::bytes(&template.hashed())?).iter().map(|byte| format!("{byte:02x}")).collect();
-    let _ = KEYRING.set(reference::Dependency { template: id, owner: reference::Owner::Template });
+    let _ = KEYRING.set(reference::Tool { template: id, owner: reference::Owner::Template });
     Ok(template)
 }
 
-/// What the agent asks of the daemon: `api` over the dependency tools
-/// attached to it, which is how it reaches its keyring's API.
+/// What the agent asks of the daemon: `api` over the tools it has,
+/// which is how it reaches its keyring's API.
 pub fn permissions() -> Vec<Grant> {
-    vec![Grant::DependencyTools(dependency_tools::Permission::Over { actions: vec![dependency_tools::Over::Api], within: dependency_tools::Within::Attached })]
+    vec![Grant::Tools(tools::Permission::Over { actions: vec![tools::Over::Api], within: tools::Within::Attached })]
 }
 
 /// The path of the keyring's credentials.
@@ -160,13 +160,13 @@ impl Failed {
 ///    and the keyring's answer, whatever its status, leave the
 ///    connection as it is.
 async fn post(path: &str, body: &serde_json::Value) -> Result<(u16, Vec<u8>), Failed> {
-    let Some(dependency) = KEYRING.get() else {
+    let Some(keyring) = KEYRING.get() else {
         return Err(Failed::Unsent("the agent is not registered, so it has no keyring yet".to_owned()));
     };
     let body = body.to_string().into_bytes();
     let handle = handle().await.map_err(Failed::Unsent)?;
     let request = api::client::request::Frame {
-        dependency: dependency.clone(),
+        tool: keyring.clone(),
         head: Head {
             method: "POST".to_owned(),
             path: path.to_owned(),
