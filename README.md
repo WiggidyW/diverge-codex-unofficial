@@ -34,7 +34,7 @@ takes nothing below this line but the table of digests.
 | image | where | version | digest |
 |---|---|---|---|
 | the keyring | [`registry.diverge.network/ronald/codex-unofficial-keyring`](https://diverge.network/registry/ronald/codex-unofficial-keyring) | 1.0.2 | `sha256:108815877d67675259b6937ee1b8c8b2046462f49933173701d0d1ce4adad214` |
-| the agent | [`registry.diverge.network/ronald/codex-unofficial-agent`](https://diverge.network/registry/ronald/codex-unofficial-agent) | 1.0.1 | `sha256:328ea1e78c977046d08113f6ee69925c8d51d6f12b304285065be0cc24fce62e` |
+| the agent | [`registry.diverge.network/ronald/codex-unofficial-agent`](https://diverge.network/registry/ronald/codex-unofficial-agent) | 1.0.2 | `sha256:1cf3b1726ed4a155c1f03046c2a5f401cc5a6b46a705d6d02825e60aa0d0f1b3` |
 
 Each is built for `linux/amd64` and `linux/arm64`. Each image's
 document states its arguments in full, with their schema:
