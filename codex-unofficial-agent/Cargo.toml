@@ -26,7 +26,7 @@ async-stream = { version = "0.3.6" }
 futures-util = { version = "0.3.34", default-features = false, features = ["std"] }
 # The chunk vocabulary's content types (tool results, text, images):
 # model types only, no transport; Codex is driven as a process.
-rmcp = { version = "3.11.0", default-features = false }
+rmcp = { version = "3.16.0", default-features = false }
 # The derives under the agent module, the app-server protocol, and
 # the config the harness renders.
 serde = { version = "1.0.229", features = ["derive"] }

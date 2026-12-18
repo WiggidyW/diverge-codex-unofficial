@@ -24,7 +24,7 @@ diverge-sdk = { workspace = true }
 axum = { version = "0.8.9" }
 # The MCP server: the handler trait, the model types, and the
 # streamable HTTP service the proxy speaks to.
-rmcp = { version = "3.11.0", default-features = false, features = ["server", "transport-streamable-http-server"] }
+rmcp = { version = "3.16.0", default-features = false, features = ["server", "transport-streamable-http-server"] }
 # The JSON Schema of the arguments, for `--schema`, and of each tool's
 # parameters, for `tools/list`.
 schemars = { version = "1.2.3" }
