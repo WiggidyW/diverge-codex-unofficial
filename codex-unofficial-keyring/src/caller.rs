@@ -66,7 +66,7 @@ async fn permits(daemon: &Daemon, permitted: &Permitted, id: &str) -> bool {
     let Ok(handle) = daemon.handle().await else {
         return false;
     };
-    let request = templates::get::client::request::Frame { id: id.to_owned(), arguments: true, relay: None };
+    let request = templates::get::client::request::Frame { id: id.to_owned(), arguments: true, relay: None, via: None };
     let found = match templates::get::client::execute::execute(&handle, &request).await {
         Ok(templates::get::server::response::Frame::Found(found)) => found,
         // The daemon does not show the tool the template.

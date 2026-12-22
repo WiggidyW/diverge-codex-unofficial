@@ -180,8 +180,8 @@ async fn run(
     // declares no structured decisions, so a decision is never taken;
     // and it never asks for a run of its own, so none is taken.
     // Refused before anything is claimed, so nothing is to undo.
-    let request = match request {
-        diverge_sdk::container_proxy::inside::agent::run::request::Request::Chat { messages } => enqueue::request::Request { messages },
+    let messages = match request {
+        diverge_sdk::container_proxy::inside::agent::run::request::Request::Chat { messages } => messages,
         diverge_sdk::container_proxy::inside::agent::run::request::Request::StructuredDecisions(_) => {
             return Err((
                 StatusCode::BAD_REQUEST,
@@ -222,10 +222,10 @@ async fn run(
     // The run, open from here to its settlement, whatever becomes of
     // this request.
     let settlement = run::Settlement::open(claim).await;
-    if request.messages.is_empty() {
+    if messages.is_empty() {
         return Err(refuse(settlement, StatusCode::BAD_REQUEST, serde_json::json!({ "kind": "content", "error": "a run needs a message" })).await);
     }
-    let (input, audio) = match batch(&request.messages) {
+    let (input, audio) = match batch(&messages) {
         Ok(batch) => batch,
         Err(error) => return Err(refuse(settlement, StatusCode::BAD_REQUEST, error).await),
     };
@@ -267,7 +267,7 @@ async fn run(
         )
         .await);
     }
-    let stream = match run::start(agent, thread, request.messages, input, audio, settlement.reports(), order).await {
+    let stream = match run::start(agent, thread, messages, input, audio, settlement.reports(), order).await {
         Ok(stream) => stream,
         Err(run::Refused::Launch(error)) => {
             return Err(refuse(settlement, StatusCode::INTERNAL_SERVER_ERROR, serde_json::json!({ "kind": "spawn", "error": error })).await);
@@ -406,7 +406,19 @@ async fn register(
 /// or no run at all, is `409` `{"kind":"closed"}`, nothing taken: the
 /// proxy keeps the batch and starts the next run on it.
 async fn enqueue(Json(request): Json<enqueue::request::Request>) -> Result<StatusCode, Refusal> {
-    if request.messages.is_empty() {
+    let messages = match request {
+        enqueue::request::Request::Chat { messages } => messages,
+        enqueue::request::Request::StructuredDecisions(_) => {
+            return Err((
+                StatusCode::BAD_REQUEST,
+                Json(serde_json::json!({
+                    "kind": "content",
+                    "error": "this agent takes no structured decisions",
+                })),
+            ));
+        }
+    };
+    if messages.is_empty() {
         return Err((
             StatusCode::BAD_REQUEST,
             Json(serde_json::json!({
@@ -415,8 +427,8 @@ async fn enqueue(Json(request): Json<enqueue::request::Request>) -> Result<Statu
             })),
         ));
     }
-    let (input, audio) = batch(&request.messages).map_err(|error| (StatusCode::BAD_REQUEST, Json(error)))?;
-    match run::enqueue::enqueue(request.messages, input, audio).await {
+    let (input, audio) = batch(&messages).map_err(|error| (StatusCode::BAD_REQUEST, Json(error)))?;
+    match run::enqueue::enqueue(messages, input, audio).await {
         Ok(()) => Ok(StatusCode::NO_CONTENT),
         Err(run::enqueue::Refused::Closed) => Err((
             StatusCode::CONFLICT,
