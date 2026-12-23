@@ -10,18 +10,18 @@ use schemars::JsonSchema;
 use serde_json::Value;
 
 use crate::caller::{Permitted, served};
-use crate::daemon::Daemon;
+use crate::civilization::Civilization;
 use crate::failure::Failure;
 use crate::store::Store;
 use crate::tools;
 
-/// What every MCP session shares: the daemon connection and the
+/// What every MCP session shares: the civilization connection and the
 /// database pool, each made on first use, and what each Codex agent
 /// template has been found to say.
 #[derive(Default)]
 pub struct State {
-    /// The daemon, and the proxy it is reached through.
-    pub daemon: Daemon,
+    /// The civilization, and the proxy it is reached through.
+    pub civilization: Civilization,
     /// The credentials.
     pub store: Store,
     /// Which Codex agent templates may manage them.
@@ -104,7 +104,7 @@ impl ServerHandler for Server {
     /// where it is not: see [`served`].
     async fn list_tools(&self, request: Option<PaginatedRequestParams>, context: RequestContext<RoleServer>) -> Result<ListToolsResult, ErrorData> {
         let own = request.as_ref().and_then(|request| request.meta.as_ref());
-        let tools = if served(&self.state.daemon, &self.state.permitted, &context, own).await { all() } else { Vec::new() };
+        let tools = if served(&self.state.civilization, &self.state.permitted, &context, own).await { all() } else { Vec::new() };
         Ok(ListToolsResult::with_all_items(tools))
     }
 
@@ -120,7 +120,7 @@ impl ServerHandler for Server {
     ///    caller to read. It never carries a credential.
     async fn call_tool(&self, request: CallToolRequestParams, context: RequestContext<RoleServer>) -> Result<CallToolResponse, ErrorData> {
         // Rule 1.
-        let listed = served(&self.state.daemon, &self.state.permitted, &context, request.meta.as_ref()).await;
+        let listed = served(&self.state.civilization, &self.state.permitted, &context, request.meta.as_ref()).await;
         if !listed || !all().iter().any(|tool| tool.name == request.name) {
             return Err(ErrorData::invalid_params(format!("the keyring has no tool named {}", request.name), None));
         }

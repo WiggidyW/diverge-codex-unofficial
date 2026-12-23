@@ -5,7 +5,7 @@
 //! it: [`schemars::schema_for!`] over [`Agent`] is the whole document,
 //! carried by the image's `/.diverge/DIVERGE.md`. No member names a
 //! tool: the agent declares its keyring and nothing else, and every
-//! other tool it is served is one its record lists on the daemon.
+//! other tool it is served is one its record lists on the civilization.
 //!
 //! Codex (OpenAI's Codex CLI) is an agent harness in its own right,
 //! driven here as `codex app-server` with a `config.toml` the harness

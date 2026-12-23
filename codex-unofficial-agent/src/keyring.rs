@@ -6,12 +6,12 @@
 //! registration ([`declare`]), asks it at the start of every run for
 //! the credentials to try ([`credentials`]), and tells it what became
 //! of each ([`report`]). Both are requests on the keyring's API,
-//! through the daemon.
+//! through the civilization.
 
 use diverge_sdk::container_proxy::inside::Client;
-use diverge_sdk::daemon::endpoints::tools::api;
-use diverge_sdk::daemon::endpoints::tools::api::server::response::Frame;
-use diverge_sdk::daemon::reference;
+use diverge_sdk::civilization::endpoints::tools::api;
+use diverge_sdk::civilization::endpoints::tools::api::server::response::Frame;
+use diverge_sdk::civilization::reference;
 use diverge_sdk::shared::canonical;
 use diverge_sdk::shared::containers::api::request::Head;
 use diverge_sdk::shared::containers::dependencies::Template;
@@ -70,14 +70,14 @@ fn dependency(own: &Image) -> Template {
     }
 }
 
-/// The keyring, as the daemon's requests name it, kept at the one
+/// The keyring, as the civilization's requests name it, kept at the one
 /// registration.
 static KEYRING: OnceCell<reference::Tool> = OnceCell::const_new();
 
 /// Declare the keyring: the template of [`dependency`], and with it
-/// the name the agent asks the daemon for it by, kept for the
+/// the name the agent asks the civilization for it by, kept for the
 /// requests to come. The name is the tool template's id, as the
-/// daemon makes it: the lowercase hexadecimal SHA-256 of the
+/// civilization makes it: the lowercase hexadecimal SHA-256 of the
 /// canonical bytes of the template as it is hashed, its image's
 /// references absent. The keyring's image is of scope `template`, so
 /// the tool is its template's.
@@ -88,7 +88,7 @@ pub fn declare(own: &Image) -> Result<Template, serde_json::Error> {
     Ok(template)
 }
 
-/// What the agent asks of the daemon: `api` over the tools it has,
+/// What the agent asks of the civilization: `api` over the tools it has,
 /// which is how it reaches its keyring's API.
 pub fn permissions() -> Vec<Grant> {
     vec![Grant::Tools(tools::Permission::Over { actions: vec![tools::Over::Api], within: tools::Within::Attached })]
@@ -103,13 +103,13 @@ const REPORTS: &str = "/api/reports";
 /// The most of an answer's body that is read.
 const MOST: usize = 4 * 1024 * 1024;
 
-/// The proxy beside the program, which the daemon is dialled through.
+/// The proxy beside the program, which the civilization is dialled through.
 async fn client() -> &'static Client {
     static CLIENT: OnceCell<Client> = OnceCell::const_new();
     CLIENT.get_or_init(|| async { Client::new() }).await
 }
 
-/// The connection to the daemon: dialled on first use, kept, and
+/// The connection to the civilization: dialled on first use, kept, and
 /// dialled again when a request finds it gone.
 static HANDLE: Mutex<Option<Handle>> = Mutex::const_new(None);
 
@@ -119,7 +119,7 @@ async fn handle() -> Result<Handle, String> {
     if let Some(handle) = held.as_ref() {
         return Ok(handle.clone());
     }
-    let handle = client().await.daemon().await.map_err(|error| error.to_string())?;
+    let handle = client().await.civilization().await.map_err(|error| error.to_string())?;
     *held = Some(handle.clone());
     Ok(handle)
 }
@@ -148,7 +148,7 @@ impl Failed {
 }
 
 /// One request on the keyring's API: a `POST` at `path` with the JSON
-/// `body`, through the daemon, which tells the keyring who asks. What
+/// `body`, through the civilization, which tells the keyring who asks. What
 /// is returned is the answer's status and its body; or, where the
 /// keyring was not reached, why. The rules:
 ///
@@ -156,7 +156,7 @@ impl Failed {
 ///    once anything on it has failed: a failure to send, a lost
 ///    answer, or an answer cut short. A connection that fails is not
 ///    trusted again.
-/// 2. **The daemon's own refusals** (no keyring, not allowed, no API)
+/// 2. **The civilization's own refusals** (no keyring, not allowed, no API)
 ///    and the keyring's answer, whatever its status, leave the
 ///    connection as it is.
 async fn post(path: &str, body: &serde_json::Value) -> Result<(u16, Vec<u8>), Failed> {
@@ -185,12 +185,12 @@ async fn post(path: &str, body: &serde_json::Value) -> Result<(u16, Vec<u8>), Fa
     if way.body(&body).await.is_err() || way.end().await.is_err() {
         // Rule 1.
         forget().await;
-        return Err(Failed::Sent("the connection to the daemon was lost".to_owned()));
+        return Err(Failed::Sent("the connection to the civilization was lost".to_owned()));
     }
     let status = match answers.next().await {
         Some(Ok(Frame::Head(head))) => head.status,
         // Rule 2.
-        Some(Ok(Frame::NotFound)) => return Err(Failed::Sent("the daemon finds no keyring of this agent's".to_owned())),
+        Some(Ok(Frame::NotFound)) => return Err(Failed::Sent("the civilization finds no keyring of this agent's".to_owned())),
         Some(Ok(Frame::Forbidden)) => return Err(Failed::Sent("the agent may not reach its keyring".to_owned())),
         Some(Ok(Frame::NoApi)) => return Err(Failed::Sent("the keyring's image declares no API".to_owned())),
         Some(Ok(Frame::Error(error))) => return Err(Failed::Sent(error.0.to_string())),
@@ -243,7 +243,7 @@ struct Answered {
 /// start of every run. An empty list is the keyring holding nothing
 /// that will do.
 ///
-/// A question that never left, as on a kept connection the daemon has
+/// A question that never left, as on a kept connection the civilization has
 /// since closed, is asked once more on a new one: nothing was sent the
 /// first time. One that left is not asked again.
 pub async fn credentials(model: &str) -> Result<Vec<Credential>, String> {

@@ -38,7 +38,7 @@ toml = { version = "1.2" }
 # though the loopback negotiates none. No macros. Version: the
 # workspace lock's.
 sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "postgres", "tls-rustls"] }
-# The id of the keyring's dependency template, as the daemon names it.
+# The id of the keyring's dependency template, as the civilization names it.
 # Version: the SDK's own pin.
 sha2 = { version = "=0.11.1" }
 # A generated image's first bytes, read for its type.

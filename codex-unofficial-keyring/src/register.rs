@@ -1,5 +1,5 @@
 //! `POST /register`: the arguments, once, and what the tool asks of
-//! the daemon.
+//! the civilization.
 
 use axum::Json;
 use axum::http::StatusCode;
@@ -19,7 +19,7 @@ pub fn registered() -> Option<&'static Arguments> {
     REGISTERED.get()
 }
 
-/// What the tool asks of the daemon: over the templates of the agents
+/// What the tool asks of the civilization: over the templates of the agents
 /// that have it, and no other template, `get` and `arguments`.
 /// It reads one thing of one kind of template: whether a Codex
 /// agent's says it may manage the credentials. See

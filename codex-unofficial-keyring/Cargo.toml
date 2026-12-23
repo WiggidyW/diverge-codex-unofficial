@@ -16,7 +16,7 @@ path = "src/main.rs"
 
 [dependencies]
 # The SDK: the container's contract with the proxy beside it (the
-# registration, the daemon, Postgres), the caller the daemon attests
+# registration, the civilization, Postgres), the caller the civilization attests
 # on every MCP request, and the grant the tool declares.
 diverge-sdk = { workspace = true }
 # The loopback HTTP server the proxy forwards to: `POST /register`,

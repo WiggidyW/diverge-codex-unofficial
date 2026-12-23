@@ -307,7 +307,7 @@ the last one left to try, the run has failed.
 ## What it is allowed to do
 
 It asks to use the API of the tools it has, which is how it signs in
-from its keyring. It asks the daemon for nothing else.
+from its keyring. It asks the civilization for nothing else.
 
 With `keyring_manager: true` the agent can also set the API key, and
 list, add and delete tokens. It is never shown a credential.

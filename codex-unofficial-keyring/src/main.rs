@@ -8,7 +8,7 @@
 //! tool returns a credential.
 //!
 //! It takes one argument: the image digest of the Codex agent. Every
-//! request it receives carries the caller the daemon attested, and an
+//! request it receives carries the caller the civilization attested, and an
 //! agent of that image is served the tools only where its template
 //! says it may manage the credentials. See [`caller`].
 //!
@@ -23,13 +23,13 @@
 //! # Nothing of the proxy's is counted on at the start
 //!
 //! The host injects the proxy at runtime, and it may not be up when
-//! the program starts. So the daemon and the database are each
+//! the program starts. So the civilization and the database are each
 //! reached when a call first needs them, and kept.
 
 mod api;
 mod arguments;
 mod caller;
-mod daemon;
+mod civilization;
 mod failure;
 mod register;
 mod server;
@@ -86,11 +86,11 @@ fn schema() {
 
 /// The server, for the container's life, bound on the loopback: the
 /// proxy is the only thing that dials it, and it is beside it. Every
-/// MCP session the proxy opens shares one [`Server`], so the daemon
+/// MCP session the proxy opens shares one [`Server`], so the civilization
 /// connection and the database pool are each made once.
 async fn serve() {
     let server = Server::default();
-    // The API's routes share the tools' state: one daemon connection
+    // The API's routes share the tools' state: one civilization connection
     // and one database pool for the container.
     let state = server.state();
     // No session ends for being idle, and none for being slow to

@@ -173,13 +173,13 @@ pub async fn set_codex_api_key(state: &State, parameters: SetCodexApiKey) -> Res
     if parameters.codex_api_key.is_empty() {
         return Err(Failure::Empty("codex_api_key"));
     }
-    state.store.set_api_key(state.daemon.client(), &parameters.codex_api_key).await?;
+    state.store.set_api_key(state.civilization.client(), &parameters.codex_api_key).await?;
     Ok(Done {})
 }
 
 /// List the access tokens.
 pub async fn list_codex_access_tokens(state: &State) -> Result<CodexAccessTokens, Failure> {
-    let listed = state.store.list(state.daemon.client()).await?;
+    let listed = state.store.list(state.civilization.client()).await?;
     let mut codex_access_tokens = Vec::with_capacity(listed.len());
     for token in listed {
         codex_access_tokens.push(CodexAccessToken {
@@ -197,12 +197,12 @@ pub async fn add_codex_access_token(state: &State, parameters: AddCodexAccessTok
     if parameters.codex_access_token.is_empty() {
         return Err(Failure::Empty("codex_access_token"));
     }
-    Ok(Added { id: state.store.add(state.daemon.client(), &parameters.codex_access_token).await? })
+    Ok(Added { id: state.store.add(state.civilization.client(), &parameters.codex_access_token).await? })
 }
 
 /// Delete an access token.
 pub async fn delete_codex_access_token(state: &State, parameters: DeleteCodexAccessToken) -> Result<Done, Failure> {
-    if state.store.delete(state.daemon.client(), parameters.id).await? {
+    if state.store.delete(state.civilization.client(), parameters.id).await? {
         Ok(Done {})
     } else {
         Err(Failure::NoToken(parameters.id))
@@ -249,14 +249,14 @@ fn listed(runs: Vec<crate::store::Run>) -> Runs {
 /// List the runs of one access token.
 pub async fn list_codex_access_token_runs(state: &State, parameters: ListCodexAccessTokenRuns) -> Result<Runs, Failure> {
     let limit = limit(parameters.limit)?;
-    if !state.store.exists(state.daemon.client(), parameters.id).await? {
+    if !state.store.exists(state.civilization.client(), parameters.id).await? {
         return Err(Failure::NoToken(parameters.id));
     }
-    Ok(listed(state.store.runs_of_access_token(state.daemon.client(), parameters.id, parameters.before_index, limit).await?))
+    Ok(listed(state.store.runs_of_access_token(state.civilization.client(), parameters.id, parameters.before_index, limit).await?))
 }
 
 /// List the runs of the API key that is set now.
 pub async fn list_codex_api_key_runs(state: &State, parameters: ListCodexApiKeyRuns) -> Result<Runs, Failure> {
     let limit = limit(parameters.limit)?;
-    Ok(listed(state.store.runs_of_api_key(state.daemon.client(), parameters.before_index, limit).await?))
+    Ok(listed(state.store.runs_of_api_key(state.civilization.client(), parameters.before_index, limit).await?))
 }
