@@ -173,7 +173,6 @@ async fn post(path: &str, body: &serde_json::Value) -> Result<(u16, Vec<u8>), Fa
             headers: vec![("content-type".to_owned(), "application/json".to_owned()), ("content-length".to_owned(), body.len().to_string())],
         },
         relay: None,
-        
     };
     let (mut answers, way) = match api::client::execute::execute(&handle, &request).await {
         Ok(opened) => opened,
