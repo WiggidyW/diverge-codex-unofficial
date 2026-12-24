@@ -232,7 +232,7 @@ to that agent:
 
 ```bash
 diverge run tools templates create '{
-  "image": {"digest": "sha256:0ced38f2afd021d149118e169925ecc1bd9216ed27d6843ad52f23b70ebc3e63",
+  "image": {"digest": "sha256:c853d78bde29999a9d4f83d37f34ab70fea491ae736be82b1fdc0bfcfc945d8b",
             "references": [{"registry": "registry.diverge.network", "name": "ronald/codex-unofficial-keyring"}]},
   "extra_memory": 0,
   "extra_disk": 0,
