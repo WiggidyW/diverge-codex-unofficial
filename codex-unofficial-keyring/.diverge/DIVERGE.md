@@ -39,8 +39,9 @@ Agent Identity JWT, either of a ChatGPT plan.
 
 ## Setting it up
 
-Make the keyring for your Codex agent image, and give it to one agent
-of that image:
+Make the keyring for your Codex agent image, and give it to the agent
+you will keep it through: one that may use its tools (see "Who can use
+its tools"), such as a Citizen.
 
 ```bash
 diverge run tools templates create '{
@@ -51,7 +52,7 @@ diverge run tools templates create '{
   "arguments": {"codex_agent_digest": "sha256:<the Codex agent image's digest>"}
 }'
 # {"created":"<keyring template id>"}
-diverge run agents edit '{"agent":{"name":"<a Codex agent>"},"patch":[{"op":"add","path":"/tools/<keyring template id>","value":{}}]}'
+diverge run agents edit '{"agent":{"name":"<that agent>"},"patch":[{"op":"add","path":"/tools/<keyring template id>","value":{}}]}'
 ```
 
 - **`codex_agent_digest`** is the digest of the Codex agent image your
@@ -64,17 +65,19 @@ diverge run agents edit '{"agent":{"name":"<a Codex agent>"},"patch":[{"op":"add
 
 ## Using it
 
-Call its tools yourself:
+Its tools are used by the agent you gave it to, which sees each as
+`codex-unofficial-keyring_<tool>`. To put in an access token, or the API
+key, or both, send that agent the credential in a message and ask it to
+call `codex-unofficial-keyring_add_codex_access_token` or
+`codex-unofficial-keyring_set_codex_api_key` with it:
 
 ```bash
-K='{"tool":{"template":"<keyring template id>","owner":"template"}}'
-diverge run tools connect call-tool --name add_codex_access_token --arguments '{"codex_access_token":"<token>"}' "$K"
-diverge run tools connect call-tool --name set_codex_api_key --arguments '{"codex_api_key":"<key>"}' "$K"
-diverge run tools connect call-tool --name list_codex_access_tokens "$K"
-diverge run tools connect call-tool --name delete_codex_access_token --arguments '{"id":3}' "$K"
+diverge run agents message '{"agent":{"name":"<that agent>"},"type":"chat","watch":true,
+  "content":[{"type":"text","text":"Call codex-unofficial-keyring_add_codex_access_token with codex_access_token set to <the credential>."}]}'
 ```
 
-A credential typed on a command line stays in your shell's history.
+The credential is then in that agent's messages and its log, and in your
+shell's history.
 
 | tool | what it does |
 |---|---|
@@ -123,7 +126,6 @@ before it failed.
 
 ## Who can use its tools
 
-- **You**, as above.
 - **A Codex agent**, only where its template says
   `"keyring_manager": true`. It sees them as
   `codex-unofficial-keyring_add_codex_access_token` and so on.

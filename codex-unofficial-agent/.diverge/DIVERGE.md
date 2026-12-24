@@ -223,7 +223,12 @@ Every argument is required.
 
 Every agent made from this image signs in from one shared keyring, a
 tool of its own image. An agent cannot run until the keyring holds a
-credential, so make the keyring and fill it before the first message:
+credential, so make the keyring and fill it before the first message.
+
+The keyring is filled through an agent that may use its tools: give it
+to one, such as a Citizen. A Codex agent may use them only where its
+template says `"keyring_manager": true`. Make the keyring, and give it
+to that agent:
 
 ```bash
 diverge run tools templates create '{
@@ -234,19 +239,19 @@ diverge run tools templates create '{
   "arguments": {"codex_agent_digest": "sha256:<this image's digest>"}
 }'
 # {"created":"<keyring template id>"}
-diverge run agents edit '{"agent":{"name":"<name>"},"patch":[{"op":"add","path":"/tools/<keyring template id>","value":{}}]}'
+diverge run agents edit '{"agent":{"name":"<that agent>"},"patch":[{"op":"add","path":"/tools/<keyring template id>","value":{}}]}'
 ```
 
-Then add an access token, or set the API key, or both:
+Then have that agent put in an access token, or the API key, or both:
+send it the credential and ask it to call
+`codex-unofficial-keyring_add_codex_access_token` or
+`codex-unofficial-keyring_set_codex_api_key` with it.
 
 ```bash
-diverge run tools connect call-tool --name add_codex_access_token \
-  --arguments '{"codex_access_token":"<token>"}' \
-  '{"tool":{"template":"<keyring template id>","owner":"template"}}'
-diverge run tools connect call-tool --name set_codex_api_key \
-  --arguments '{"codex_api_key":"<key>"}' \
-  '{"tool":{"template":"<keyring template id>","owner":"template"}}'
+diverge run agents message '{"agent":{"name":"<that agent>"},"type":"chat","watch":true,
+  "content":[{"type":"text","text":"Call codex-unofficial-keyring_add_codex_access_token with codex_access_token set to <the credential>."}]}'
 ```
+
 
 - **Copy the keyring's template as it is**, with the same digest of
   this image you gave the agent. The agent finds its keyring by that
@@ -254,8 +259,8 @@ diverge run tools connect call-tool --name set_codex_api_key \
   in from.
 - **This is done once.** Every later agent of this image shares the
   same keyring, and needs no step 2.
-- **A credential typed on a command line stays in your shell's
-  history.**
+- **The credential is then in that agent's messages and its log**, and
+  in your shell's history.
 
 The keyring's other tools, which list and delete what it holds, are on
 its own page.
@@ -331,7 +336,7 @@ The conversation, for as long as the agent exists.
 
 | what you see | why | what to do |
 |---|---|---|
-| The run fails with "the keyring holds no credential to try for this model" | Nothing was added, or it was added to a keyring made from another template | Step 2 again, exactly as written. `diverge run agents get '{"agent":{"name":"<name>"}}'` shows the same id under `dependencies` and under `tools` when it is right |
+| The run fails with "the keyring holds no credential to try for this model" | Nothing was added, or it was added to a keyring made from another template | Step 2 again, exactly as written. `diverge run agents get '{"agent":{"name":"<name>"}}'` shows, under `dependencies`, the id of the keyring template you made, when it is right |
 | The same, with credentials in the keyring | Every token is out of usage for the model, and there is no API key | Wait for a token's usage to reset, or add another |
 | Every run ends with an `authorization` notification | The token or the key was revoked or has expired | Add a new one to the keyring |
 | The agent does not start, and the error names an argument | An argument is missing, or is one the agent does not take | Give all eight arguments, and no other |
