@@ -4,7 +4,7 @@ description = "An unofficial Diverge tool container: the keyring that holds the 
 publish = false
 # The image's version: what its release is tagged, beside `latest`. The
 # two images are released apart, so each has its own.
-version = "1.0.3"
+version = "1.0.4"
 edition.workspace = true
 authors.workspace = true
 license.workspace = true
