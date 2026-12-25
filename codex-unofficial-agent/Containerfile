@@ -44,6 +44,20 @@ RUN cargo build --release --locked -p codex-unofficial-agent
 # debian:sid, by digest.
 FROM docker.io/library/debian:sid@sha256:c1acdb109bacb5adf0f2078892ac177ee2e2ce6f88e96c5b743998b5489d36a9
 
+# Sid as it stood at one moment, from Debian's snapshot archive, not as
+# it is on the day of a build: unstable is sometimes caught half-way
+# through a transition, its packages unable to install together. The
+# same source then installs the same packages. Move the date forward to
+# take newer ones.
+RUN printf '%s\n' \
+        'Types: deb' \
+        'URIs: http://snapshot.debian.org/archive/debian/20261224T143313Z' \
+        'Suites: sid' \
+        'Components: main' \
+        'Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg' \
+        'Check-Valid-Until: no' \
+        > /etc/apt/sources.list.d/debian.sources
+
 # The agent's world: node and npm for Codex (its npm package is a
 # launcher over a per-platform binary; the engines floor is far below
 # sid's 24.x), Python with pip and venv for skill scripts, git and
