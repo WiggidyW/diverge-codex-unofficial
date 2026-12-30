@@ -12,13 +12,13 @@ use serde::{Deserialize, Serialize};
 use tokio::process::Command;
 
 /// The variable Codex reads an access token from
-/// (`login/src/auth/manager.rs:1662-1695`). An API key logged in with
-/// the `ephemeral` store outranks it (`manager.rs:1629-1660`), so a
+/// (`login/src/auth/manager.rs:1743-1776`). An API key logged in with
+/// the `ephemeral` store outranks it (`manager.rs:1710-1741`), so a
 /// process is given exactly one of the two, never both.
 const TOKEN: &str = "CODEX_ACCESS_TOKEN";
 
 /// The variables an API key could be read from. The app-server reads
-/// neither (`app-server/src/lib.rs:607-610`); they are cleared all the
+/// neither (`app-server/src/lib.rs:610-611`); they are cleared all the
 /// same, so no key reaches Codex but the one it is given.
 const API_KEYS: [&str; 2] = ["CODEX_API_KEY", "OPENAI_API_KEY"];
 

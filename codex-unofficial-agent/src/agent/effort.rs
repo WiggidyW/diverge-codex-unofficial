@@ -4,7 +4,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 /// How much effort the model spends before answering: Codex's
-/// `model_reasoning_effort`, its named rungs as Codex 0.173.0 spells
+/// `model_reasoning_effort`, its named rungs as Codex 0.180.0 spells
 /// them. A model takes the rungs it has: one it has not is the model's
 /// to refuse or to move to the nearest.
 #[derive(

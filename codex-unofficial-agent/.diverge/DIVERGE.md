@@ -58,7 +58,7 @@
     ],
     "$defs": {
       "Effort": {
-        "description": "How much effort the model spends before answering: Codex's\n`model_reasoning_effort`, its named rungs as Codex 0.173.0 spells\nthem. A model takes the rungs it has: one it has not is the model's\nto refuse or to move to the nearest.",
+        "description": "How much effort the model spends before answering: Codex's\n`model_reasoning_effort`, its named rungs as Codex 0.180.0 spells\nthem. A model takes the rungs it has: one it has not is the model's\nto refuse or to move to the nearest.",
         "oneOf": [
           {
             "description": "No reasoning.",

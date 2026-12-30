@@ -16,7 +16,7 @@ use rmcp::model::{ContentBlock, ResourceContents};
 use serde_json::{Value, json};
 
 /// The audio types Codex reads, with the names it takes for them
-/// (`utils/audio/src/lib.rs:129-150`).
+/// (`utils/audio/src/lib.rs:155-176`).
 const AUDIO: [&str; 11] = [
     "audio/wav",
     "audio/x-wav",
@@ -32,7 +32,7 @@ const AUDIO: [&str; 11] = [
 ];
 
 /// The most audio Codex takes in one clip, decoded
-/// (`protocol/src/models.rs:1921-1924`).
+/// (`protocol/src/models.rs:1946`).
 const MOST_AUDIO: usize = 50 * 1024 * 1024;
 
 /// The most characters of text Codex takes in one message

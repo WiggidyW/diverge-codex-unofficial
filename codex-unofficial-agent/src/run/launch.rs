@@ -64,7 +64,7 @@ pub struct Launched {
 /// 5. **A `config.toml` Codex does not read stops it from starting**
 ///    (`--strict-config`), where Codex would otherwise run on its own
 ///    defaults and say so only in a warning
-///    (`app-server/src/lib.rs:584-604`): approval, sub-agents, apps
+///    (`app-server/src/lib.rs:587-606`): approval, sub-agents, apps
 ///    and the rest would not be what the agent states.
 pub async fn launch(agent: &Agent, credential: &Credential, thread: &Thread) -> Result<Launched, String> {
     let mut command = Command::new(server::PROGRAM);

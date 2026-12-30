@@ -27,7 +27,7 @@ pub struct Usage {
 ///    model's own limit does not count toward it.
 /// 2. **A refusal is the limit Codex reported last**: Codex reports the
 ///    limit that refused right before the failure
-///    (`core/src/session/turn.rs:2244-2249`).
+///    (`core/src/session/turn.rs:2298-2308`).
 /// 3. **A token refused for want of usage reports as its usage**: the
 ///    general limit's fraction where a model's own limit refused (none
 ///    seen is `0`); the refusing limit's own fraction where the general

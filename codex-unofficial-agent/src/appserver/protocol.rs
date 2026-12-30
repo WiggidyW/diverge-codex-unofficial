@@ -1,5 +1,5 @@
 //! The part of Codex's app-server protocol the harness speaks, as
-//! Codex 0.173.0 states it in `codex-rs/app-server-protocol`.
+//! Codex 0.180.0 states it in `codex-rs/app-server-protocol`.
 //!
 //! Hand-written, and only what the harness sends or reads. The rules:
 //!
@@ -37,13 +37,13 @@ pub const THREAD_START: &str = "thread/start";
 pub const THREAD_RESUME: &str = "thread/resume";
 
 /// `turn/start`: a turn begun on an idle thread. Sent while a turn
-/// is running, it steers that turn instead (`turn_processor.rs:727-778`).
+/// is running, it steers that turn instead (`turn_processor.rs:844-889`).
 pub const TURN_START: &str = "turn/start";
 
 /// `turn/steer`: input added to the running turn, and to no other.
 pub const TURN_STEER: &str = "turn/steer";
 
-/// `initialize`'s params (`protocol/v1.rs:27-33`).
+/// `initialize`'s params (`protocol/v1.rs:29-33`).
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InitializeParams {
@@ -53,7 +53,7 @@ pub struct InitializeParams {
     pub capabilities: Capabilities,
 }
 
-/// The client, as `initialize` names it (`protocol/v1.rs:35-41`). The
+/// The client, as `initialize` names it (`protocol/v1.rs:37-41`). The
 /// name is the originator Codex reports on every request it makes.
 #[derive(Debug, Serialize)]
 pub struct ClientInfo {
@@ -65,7 +65,7 @@ pub struct ClientInfo {
     pub version: &'static str,
 }
 
-/// What the client asks of the connection (`protocol/v1.rs:45-75`).
+/// What the client asks of the connection (`protocol/v1.rs:46-74`).
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Capabilities {
@@ -95,7 +95,7 @@ pub const OPTED_OUT: [&str; 12] = [
     "thread/tokenUsage/updated",
 ];
 
-/// `account/login/start` with an API key (`v2/account.rs:73-84`).
+/// `account/login/start` with an API key (`v2/account.rs:78-143`).
 #[derive(Debug, Serialize)]
 pub struct LoginParams<'a> {
     /// Always `apiKey`.
@@ -105,7 +105,7 @@ pub struct LoginParams<'a> {
     pub api_key: &'a str,
 }
 
-/// `model/list`'s params (`v2/model.rs:52-68`).
+/// `model/list`'s params (`v2/model.rs:77-90`).
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ModelListParams {
@@ -116,7 +116,7 @@ pub struct ModelListParams {
     pub include_hidden: bool,
 }
 
-/// `model/list`'s answer (`v2/model.rs:197-205`).
+/// `model/list`'s answer (`v2/model.rs:222-227`).
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ModelListResponse {
@@ -127,7 +127,7 @@ pub struct ModelListResponse {
     pub next_cursor: Option<String>,
 }
 
-/// One model Codex knows (`v2/model.rs:138-172`).
+/// One model Codex knows (`v2/model.rs:163-196`).
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Model {
@@ -136,8 +136,8 @@ pub struct Model {
     /// The model it names.
     pub model: String,
     /// What it takes in: `text`, `image`, `audio`. Absent, Codex reads
-    /// text and image (`v2/model.rs:154-155`,
-    /// `protocol/src/openai_models.rs:202-208`).
+    /// text and image (`v2/model.rs:176-177`,
+    /// `protocol/src/openai_models.rs:210-215`).
     #[serde(default = "text_and_image")]
     pub input_modalities: Vec<String>,
 }
@@ -147,7 +147,7 @@ fn text_and_image() -> Vec<String> {
     vec!["text".to_owned(), "image".to_owned()]
 }
 
-/// `thread/start`'s params (`v2/thread.rs:59-175`), as far as the
+/// `thread/start`'s params (`v2/thread.rs:66-186`), as far as the
 /// harness sets them.
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -160,7 +160,7 @@ pub struct ThreadStartParams<'a> {
     pub sandbox: &'static str,
 }
 
-/// `thread/resume`'s params (`v2/thread.rs:361-459`), as far as the
+/// `thread/resume`'s params (`v2/thread.rs:411-497`), as far as the
 /// harness sets them.
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -179,21 +179,21 @@ pub struct ThreadResumeParams<'a> {
 }
 
 /// What `thread/start` and `thread/resume` answer, as far as the
-/// harness reads it (`v2/thread.rs:194-235, 461-520`).
+/// harness reads it (`v2/thread.rs:208-250, 502-564`).
 #[derive(Debug, Deserialize)]
 pub struct ThreadResponse {
     /// The thread.
     pub thread: Thread,
 }
 
-/// A thread (`v2/thread_data.rs:202-305`).
+/// A thread (`v2/thread_data.rs:205-305`).
 #[derive(Debug, Deserialize)]
 pub struct Thread {
     /// Its id.
     pub id: String,
 }
 
-/// `turn/start`'s params (`v2/turn.rs:176-317`), as far as the
+/// `turn/start`'s params (`v2/turn.rs:187-325`), as far as the
 /// harness sets them.
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -208,14 +208,14 @@ pub struct TurnStartParams<'a> {
     pub client_user_message_id: Option<&'a str>,
 }
 
-/// What `turn/start` answers (`v2/turn.rs:319-324`).
+/// What `turn/start` answers (`v2/turn.rs:330-332`).
 #[derive(Debug, Deserialize)]
 pub struct TurnStartResponse {
     /// The turn begun, or the running turn it steered.
     pub turn: Turn,
 }
 
-/// `turn/steer`'s params (`v2/turn.rs:326-365`), as far as the
+/// `turn/steer`'s params (`v2/turn.rs:339-370`), as far as the
 /// harness sets them.
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -231,7 +231,7 @@ pub struct TurnSteerParams<'a> {
     pub client_user_message_id: &'a str,
 }
 
-/// A turn (`v2/thread_data.rs:398-425`), as far as the harness reads
+/// A turn (`v2/thread_data.rs:402-428`), as far as the harness reads
 /// it.
 #[derive(Debug, Deserialize)]
 pub struct Turn {
@@ -244,7 +244,7 @@ pub struct Turn {
     pub error: Option<TurnError>,
 }
 
-/// How a turn stands (`v2/turn.rs:31-39`).
+/// How a turn stands (`v2/turn.rs:36-41`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum TurnStatus {
@@ -258,7 +258,7 @@ pub enum TurnStatus {
     InProgress,
 }
 
-/// Why a turn failed (`v2/thread_data.rs:449-461`).
+/// Why a turn failed (`v2/thread_data.rs:456-464`).
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TurnError {
@@ -280,7 +280,7 @@ impl TurnError {
 }
 
 /// A failure's kind, as Codex's `codexErrorInfo` states it
-/// (`v2/shared.rs:73-145`): an externally tagged enum, whose plain
+/// (`v2/shared.rs:76-138`): an externally tagged enum, whose plain
 /// variants are a string, such as `"usageLimitExceeded"`, and whose
 /// variants with an HTTP status are an object of one member, such as
 /// `{"httpConnectionFailed":{"httpStatusCode":401}}`. A variant
@@ -318,23 +318,23 @@ impl ErrorInfo {
 /// One notification the harness reads.
 #[derive(Debug)]
 pub enum Notification {
-    /// `turn/started` (`v2/turn.rs:604-610`).
+    /// `turn/started` (`v2/turn.rs:615-618`).
     TurnStarted(TurnNotification),
-    /// `turn/completed` (`v2/turn.rs:621-627`).
+    /// `turn/completed` (`v2/turn.rs:632-635`).
     TurnCompleted(TurnNotification),
-    /// `item/started` (`v2/item.rs:1430-1440`).
+    /// `item/started` (`v2/item.rs:1456-1463`).
     ItemStarted(ItemNotification),
-    /// `item/completed` (`v2/item.rs:1527-1545`).
+    /// `item/completed` (`v2/item.rs:1553-1566`).
     ItemCompleted(ItemNotification),
-    /// `error` (`v2/notification.rs:59-69`).
+    /// `error` (`v2/notification.rs:62-69`).
     Error(ErrorNotification),
-    /// `account/rateLimits/updated` (`v2/account.rs:785-800`).
+    /// `account/rateLimits/updated` (`v2/account.rs:879-881`).
     RateLimits(RateLimitsNotification),
-    /// `model/rerouted` (`v2/model.rs:207-216`).
+    /// `model/rerouted` (`v2/model.rs:232-238`).
     ModelRerouted(Value),
-    /// `mcpServer/startupStatus/updated` (`v2/mcp.rs:388-399`).
+    /// `mcpServer/startupStatus/updated` (`v2/mcp.rs:400-411`).
     McpServerStatus(McpServerStatusNotification),
-    /// `warning` (`v2/notification.rs:28-36`).
+    /// `warning` (`v2/notification.rs:31-36`).
     Warning(WarningNotification),
     /// `configWarning`.
     ConfigWarning(Value),
@@ -404,14 +404,14 @@ pub struct RateLimitsNotification {
     pub rate_limits: RateLimitSnapshot,
 }
 
-/// A credential's limits (`v2/account.rs:796-810`), as far as the
+/// A credential's limits (`v2/account.rs:886-899`), as far as the
 /// harness reads them.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RateLimitSnapshot {
     /// Which of the credential's limits this is: `codex`, the general
     /// one, or one of a model's own. None is the general one
-    /// (`codex-api/src/rate_limits.rs:52-62`).
+    /// (`codex-api/src/rate_limits.rs:53-66`).
     #[serde(default)]
     pub limit_id: Option<String>,
     /// The shorter window.
@@ -422,7 +422,7 @@ pub struct RateLimitSnapshot {
     pub secondary: Option<RateLimitWindow>,
 }
 
-/// One window of a credential's limits (`v2/account.rs:875-884`).
+/// One window of a credential's limits (`v2/account.rs:974-980`).
 #[derive(Debug, Clone, Copy, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RateLimitWindow {
@@ -454,7 +454,7 @@ pub struct WarningNotification {
     pub message: String,
 }
 
-/// One item of a thread (`v2/item.rs:315-520`), as far as the harness
+/// One item of a thread (`v2/item.rs:326-541`), as far as the harness
 /// reads it. The item's lifecycle times beside it are not read.
 #[derive(Debug, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
@@ -558,7 +558,7 @@ pub enum Item {
     /// A sub-agent started, spoken to, interrupted or finished, as
     /// Codex says it on the thread of the agent that reached it, under
     /// the second version of its sub-agent tools
-    /// (`core/src/tools/handlers/multi_agents_v2.rs:44-52`).
+    /// (`core/src/tools/handlers/multi_agents_v2.rs:43-51`).
     #[serde(rename_all = "camelCase")]
     SubAgentActivity {
         /// `started`, `interacted`, `interrupted` or `completed`.
@@ -580,8 +580,8 @@ pub enum Item {
 }
 
 /// How a tool's item stands: the statuses of command executions, file
-/// changes, MCP calls and sub-agent calls together (`v2/item.rs:1173,
-/// 1255, 1301, 1319`).
+/// changes, MCP calls and sub-agent calls together (`v2/item.rs:1196,
+/// 1278, 1324, 1342`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ToolStatus {
@@ -604,7 +604,7 @@ impl ToolStatus {
     }
 }
 
-/// One file changed (`v2/item.rs:1236-1250`).
+/// One file changed (`v2/item.rs:1259-1263`).
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct FileUpdateChange {
     /// The file.
@@ -615,7 +615,7 @@ pub struct FileUpdateChange {
     pub diff: String,
 }
 
-/// What an MCP tool answered (`v2/mcp.rs:249-263`).
+/// What an MCP tool answered (`v2/mcp.rs:261-272`).
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct McpToolCallResult {
@@ -629,14 +629,14 @@ pub struct McpToolCallResult {
     pub meta: Option<Value>,
 }
 
-/// Why an MCP call failed (`v2/mcp.rs:265-270`).
+/// Why an MCP call failed (`v2/mcp.rs:277-279`).
 #[derive(Debug, Deserialize)]
 pub struct McpToolCallError {
     /// Codex's words.
     pub message: String,
 }
 
-/// A search of the web (`ext/items/src/web_search.rs:10-46`).
+/// A search of the web (`ext/items/src/web_search.rs:10-48`).
 #[derive(Debug, Deserialize)]
 pub struct WebSearchItem {
     /// The item's id.
@@ -662,7 +662,7 @@ pub struct ImageGenerationItem {
     pub revised_prompt: Option<String>,
     /// The image, base64 with no `data:` prefix. Stock app-server
     /// always sends the image here; a file id in its place is an
-    /// image the harness cannot read (`image_generation.rs:69-85`).
+    /// image the harness cannot read (`image_generation.rs:80-97`).
     #[serde(default)]
     pub result: Option<String>,
     /// Why it failed, where it did.

@@ -61,7 +61,7 @@ struct Config<'a> {
 }
 
 /// `[agents]`: whether the model may spawn sub-agents
-/// (`core/src/config/mod.rs:4338-4342`).
+/// (`core/src/config/mod.rs:4455-4459`).
 #[derive(Debug, Serialize)]
 struct Agents {
     enabled: bool,
@@ -71,7 +71,7 @@ struct Agents {
 #[derive(Debug, Serialize)]
 struct Features {
     /// Written `false` with sub-agents off, since it would switch them
-    /// on whatever `[agents]` says (`core/src/config/mod.rs:1826-1833`);
+    /// on whatever `[agents]` says (`core/src/config/mod.rs:1909-1917`);
     /// left to the model with them on.
     #[serde(skip_serializing_if = "Option::is_none")]
     multi_agent_v2: Option<bool>,
@@ -100,7 +100,7 @@ struct McpServer {
 
 /// The longest a tool call may take, seconds: some thirty years, which
 /// is no limit. Codex has no way to say none: left out, it is 300
-/// seconds (`codex-mcp/src/rmcp_client.rs:124`), and `0` ends every
+/// seconds (`codex-mcp/src/rmcp_client.rs:128`), and `0` ends every
 /// call at once.
 const TOOL_TIMEOUT: f64 = 1_000_000_000.0;
 

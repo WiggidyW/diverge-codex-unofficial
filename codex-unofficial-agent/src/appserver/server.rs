@@ -156,7 +156,7 @@ impl Connection {
     }
 
     /// Close Codex's stdin: the app-server's sign to finish, shut its
-    /// threads down, and exit (`app-server/src/lib.rs:1224-1247`).
+    /// threads down, and exit (`app-server/src/lib.rs:1226-1248`).
     /// Every write after is [`Error::Closed`].
     pub async fn close(&self) {
         self.shared.stdin.lock().await.take();
@@ -219,7 +219,7 @@ pub fn spawn(mut command: Command) -> std::io::Result<(Connection, Events, Proce
 }
 
 /// One line from Codex, as far as telling its kind goes
-/// (`app-server-protocol/src/rpc.rs:35-88`).
+/// (`app-server-protocol/src/rpc.rs:37-89`).
 #[derive(Deserialize)]
 struct Incoming {
     #[serde(default)]

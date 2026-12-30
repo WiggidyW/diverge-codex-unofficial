@@ -39,10 +39,16 @@ pub enum Failure {
 }
 
 /// The kinds of failure that are a credential out of usage, as Codex
-/// names them (`app-server-protocol/src/protocol/v2/shared.rs:73-137`).
+/// names them (`app-server-protocol/src/protocol/v2/shared.rs:76-138`).
 /// `usageLimitExceeded` covers a plan's limit, a quota, and a plan
-/// that does not include Codex (`protocol/src/error.rs:586-643`).
-const USAGE: [&str; 4] = ["usageLimitExceeded", "apiKeySpendLimitExceeded", "projectSpendLimitExceeded", "organizationSpendLimitExceeded"];
+/// that does not include Codex (`protocol/src/error.rs:599-660`).
+const USAGE: [&str; 5] = [
+    "usageLimitExceeded",
+    "apiKeySpendLimitExceeded",
+    "projectSpendLimitExceeded",
+    "organizationSpendLimitExceeded",
+    "gatewaySpendLimitExceeded",
+];
 
 /// The kinds of failure that carry the HTTP status the request was
 /// answered with.
@@ -71,4 +77,28 @@ pub fn judge(error: Option<&TurnError>) -> Failure {
     }
     // Rule 3.
     Failure::Other
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::{Value, json};
+
+    use super::*;
+
+    /// A failure of the kind `info`.
+    fn failed(info: Value) -> Failure {
+        judge(Some(&TurnError { message: "why".to_owned(), codex_error_info: Some(info), additional_details: None }))
+    }
+
+    #[test]
+    fn a_failure_is_judged_by_its_kind() {
+        for usage in USAGE {
+            assert_eq!(failed(json!(usage)), Failure::Usage, "{usage}");
+        }
+        assert_eq!(failed(json!("unauthorized")), Failure::Authorization);
+        assert_eq!(failed(json!({ "httpConnectionFailed": { "httpStatusCode": 401 } })), Failure::Authorization);
+        assert_eq!(failed(json!({ "httpConnectionFailed": { "httpStatusCode": 500 } })), Failure::Other);
+        assert_eq!(failed(json!("rateLimitExceeded")), Failure::Other);
+        assert_eq!(judge(None), Failure::Other);
+    }
 }
