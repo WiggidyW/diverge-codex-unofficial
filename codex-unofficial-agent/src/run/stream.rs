@@ -186,7 +186,7 @@ impl Run {
             // An API key has no usage to report.
             usage: if self.credential.kind == Kind::CodexApiKey { None } else { usage },
         };
-        self.reports.lock().await.push(tokio::spawn(keyring::report(report)));
+        self.reports.lock().await.push(tokio::spawn(keyring::report(self.agent.keyring.clone(), report)));
     }
 }
 

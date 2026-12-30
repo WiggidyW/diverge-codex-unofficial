@@ -4,7 +4,7 @@ description = "An unofficial Diverge tool container: the keyring that holds the 
 publish = false
 # The image's version: what its release is tagged, beside `latest`. The
 # two images are released apart, so each has its own.
-version = "1.0.5"
+version = "1.0.6"
 edition.workspace = true
 authors.workspace = true
 license.workspace = true
@@ -16,8 +16,8 @@ path = "src/main.rs"
 
 [dependencies]
 # The SDK: the container's contract with the proxy beside it (the
-# registration, the civilization, Postgres), the caller the civilization attests
-# on every MCP request, and the grant the tool declares.
+# registration, Postgres), and the caller the civilization attests on every
+# request to its API.
 diverge-sdk = { workspace = true }
 # The loopback HTTP server the proxy forwards to: `POST /register`,
 # and the MCP server at `/mcp`.

@@ -13,13 +13,13 @@ use it:
 | image | what it is |
 |---|---|
 | [`codex-unofficial-agent`](codex-unofficial-agent/.diverge/DIVERGE.md) | The agent. You give it a model and say how it reasons, how long it answers, and what it may do. It takes chat, with text, images and audio. |
-| [`codex-unofficial-keyring`](codex-unofficial-keyring/.diverge/DIVERGE.md) | The agent's keyring: the tool that holds what Codex signs in with, one OpenAI API key and any number of Codex access tokens. Every agent of the image shares one. |
+| [`codex-unofficial-keyring`](codex-unofficial-keyring/.diverge/DIVERGE.md) | The agent's keyring: the tool that holds what Codex signs in with, one OpenAI API key and any number of Codex access tokens. Any number of agents share one. |
 
 What to know first:
 
 - **No credential is an argument.** You put an access token, or an API
-  key, in the keyring once, and every agent of the image signs in from
-  it.
+  key, in the keyring once, and every agent that names the keyring
+  signs in from it.
 - **Several access tokens are spread over.** Each run starts on the
   token with the most usage left, and moves to the next when one runs
   out, the API key last.
@@ -71,12 +71,7 @@ Each image has a workflow, run by hand: on GitHub, **Actions**, then
 **release keyring** or **release agent**, then **Run workflow**.
 
 - **The version** is the `version` in the image's own `Cargo.toml`.
-- **The keyring first, then the agent.** The agent names its keyring
-  by digest: release the keyring, read its digest from the run's
-  summary, set `KEYRING_DIGEST` in
-  `codex-unofficial-agent/src/keyring.rs`, commit, and release the
-  agent. Then put the same digest in the keyring template the agent's
-  own `DIVERGE.md` shows.
+- **In any order.** Neither image names the other.
 - **It signs in with no secret:** each registry repository lists this
   GitHub repository as a publisher.
 - **The version of Diverge it is built for** is the version of the

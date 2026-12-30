@@ -10,9 +10,9 @@
 //!    the request says of itself. An agent whose image is the
 //!    keyring's
 //!    [`codex_agent_digest`](crate::arguments::Arguments::codex_agent_digest)
-//!    is answered; anyone else is `403`. Whether the agent may manage
-//!    the keyring plays no part: that governs the tools, and every
-//!    agent signs in.
+//!    is answered; anyone else is `403`. Whether the agent has the
+//!    keyring as a tool plays no part: that gives it the tools, and
+//!    every agent signs in.
 //! 2. **[`credentials`] is `POST` [`CREDENTIALS`]**, with the agent's
 //!    model: `{"model":…}`. It answers the credentials a run on that
 //!    model is to try, in the order to try them:
@@ -179,7 +179,7 @@ fn store(failure: crate::failure::Failure) -> Refusal {
 pub async fn credentials(Shared(state): Shared<Arc<State>>, headers: HeaderMap, Json(asked): Json<Value>) -> Result<Json<Value>, Refusal> {
     agent(&headers)?;
     let asked: Asked = body(asked)?;
-    let (tokens, key) = state.store.order(state.civilization.client(), &asked.model).await.map_err(store)?;
+    let (tokens, key) = state.store.order(&state.client, &asked.model).await.map_err(store)?;
     let mut credentials: Vec<Credential> = tokens
         .into_iter()
         .map(|token| Credential { kind: Kind::CodexAccessToken, id: token.id, ending: token.ending, credential: token.secret })
@@ -202,11 +202,44 @@ pub async fn reports(Shared(state): Shared<Arc<State>>, headers: HeaderMap, Json
         // The API key has no usage.
         Kind::CodexApiKey => (Which::ApiKey(report.id), None),
     };
-    let there = state.store.report(state.civilization.client(), which, &report.model, report.status.stored(), report.partial, usage).await.map_err(store)?;
+    let there = state.store.report(&state.client, which, &report.model, report.status.stored(), report.partial, usage).await.map_err(store)?;
     if there {
         Ok(StatusCode::NO_CONTENT)
     } else {
         // Rule 4.
         Err(refused(StatusCode::NOT_FOUND, "gone", "the keyring holds no such credential any more"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The request's headers, stamped with `caller`.
+    fn stamped(caller: Value) -> HeaderMap {
+        let mut headers = HeaderMap::new();
+        headers.insert(diverge_sdk::shared::mcp::KEY, caller.to_string().parse().expect("a header"));
+        headers
+    }
+
+    /// One test, since the registration is the program's one.
+    #[tokio::test]
+    async fn only_an_agent_of_the_image_is_answered() {
+        let ours = format!("sha256:{}", "a".repeat(64));
+        let of = |digest: &str| stamped(json!({ "kind": "agent", "image": { "digest": digest }, "template": "b".repeat(64), "index": 0 }));
+        assert_eq!(agent(&of(&ours)).expect_err("unregistered").0, StatusCode::CONFLICT);
+        let request = json!({ "kind": "tool", "template": "c".repeat(64), "image": { "digest": format!("sha256:{}", "d".repeat(64)) }, "owner": "template", "arguments": { "codex_agent_digest": ours } });
+        let status = crate::register::register(Json(serde_json::from_value(request).expect("a registration"))).await.expect("registered");
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        assert!(agent(&of(&ours)).is_ok());
+        for refused in [
+            of(&format!("sha256:{}", "e".repeat(64))),
+            stamped(json!({ "kind": "client", "identity": { "issuer": "https://identity.example", "subject": "a.b" }, "scope": "s" })),
+            stamped(json!({ "kind": "public", "scope": "s" })),
+            stamped(json!("nobody")),
+            HeaderMap::new(),
+        ] {
+            assert_eq!(agent(&refused).expect_err("refused").0, StatusCode::FORBIDDEN);
+        }
     }
 }

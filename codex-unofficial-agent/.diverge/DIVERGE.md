@@ -13,9 +13,12 @@
         "description": "The model to run, as OpenAI names it.",
         "type": "string"
       },
-      "keyring_manager": {
-        "description": "Whether the agent itself may change the credentials it signs\nin with: set the API key, list, add and delete access tokens,\nand list the runs made on each. With `false` it signs in from\nits keyring and cannot change what is in it.",
-        "type": "boolean"
+      "keyring": {
+        "description": "The keyring the agent signs in from, by its tool template's\nid.",
+        "type": "string",
+        "minLength": 64,
+        "maxLength": 64,
+        "pattern": "^[0-9a-f]{64}$"
       },
       "effort": {
         "description": "How much effort the model spends reasoning.",
@@ -45,7 +48,7 @@
     "additionalProperties": false,
     "required": [
       "model",
-      "keyring_manager",
+      "keyring",
       "effort",
       "reasoning_summary",
       "verbosity",
@@ -183,27 +186,59 @@ A way for Codex to sign in, one or both of:
 
 ## Setting it up
 
-### 1. Make the agent
+### 1. Make its keyring
 
-```bash
-diverge run agents templates create '{
+The agent signs in from a keyring: a tool of
+[`codex-unofficial-keyring`](https://diverge.network/registry/ronald/codex-unofficial-keyring).
+Make a tool template:
+
+```json
+{
+  "image": {"digest": "sha256:<the keyring image's digest>",
+            "references": [{"registry": "registry.diverge.network", "name": "ronald/codex-unofficial-keyring"}]},
+  "extra_memory": 0,
+  "extra_disk": 0,
+  "arguments": {"codex_agent_digest": "sha256:<this image's digest>"},
+  "authorizer": "none"
+}
+```
+
+Attach it to the agent you will keep the credentials through, such as
+a Citizen. Then have that agent put in an access token, or the API
+key, or both: send it the credential and ask it to call
+`codex-unofficial-keyring_add_codex_access_token` or
+`codex-unofficial-keyring_set_codex_api_key` with it.
+
+- **The keyring exists once an agent has it**, and a Codex agent cannot
+  run until it holds a credential.
+- **This is done once.** Any number of Codex agents sign in from one
+  keyring.
+- **The credential is then in that agent's messages and its log.**
+
+### 2. Make the agent
+
+Make an agent template, and an agent from it:
+
+```json
+{
+  "type": "agent",
   "image": {"digest": "sha256:<this image's digest>",
             "references": [{"registry": "registry.diverge.network", "name": "ronald/codex-unofficial-agent"}]},
   "extra_memory": 0,
   "extra_disk": 0,
   "arguments": {
     "model": "<the model to run>",
-    "keyring_manager": false,
+    "keyring": "<the keyring's template id>",
     "effort": "medium",
     "reasoning_summary": true,
     "verbosity": "medium",
     "web_search": "disabled",
     "sub_agents": false,
     "image_generation": false
-  }
-}'
-# {"created":"<agent template id>"}
-diverge run agents create '{"template":"<agent template id>","name":"<name>"}'
+  },
+  "authorizer": {"template": "<an authorizer tool's template id>"},
+  "tools": []
+}
 ```
 
 Every argument is required.
@@ -211,7 +246,7 @@ Every argument is required.
 | argument | what it is |
 |---|---|
 | `model` | The model to run, as OpenAI names it. |
-| `keyring_manager` | `true` or `false`: whether the agent itself may change the credentials it signs in with. |
+| `keyring` | The keyring it signs in from, by its tool template's id. |
 | `effort` | How much effort the model spends reasoning: `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`, `ultra` or `persistent`. A model takes the ones it has. |
 | `reasoning_summary` | `true` or `false`: whether you see the model's reasoning. `true` shows the most detailed summary OpenAI gives for the model. |
 | `verbosity` | How long the model's answers run: `low`, `medium` or `high`. |
@@ -219,67 +254,16 @@ Every argument is required.
 | `sub_agents` | `true` or `false`: whether the model may start sub-agents, other Codex agents it hands work to. Their work appears under the call that started them. |
 | `image_generation` | `true` or `false`: whether the model may make images. Codex offers it only when signed in with an access token of a paid ChatGPT plan, and only to a model that takes images in. Signed in with the API key, the model cannot make images. |
 
-### 2. Put a credential in its keyring
-
-Every agent made from this image signs in from one shared keyring, a
-tool of its own image. An agent cannot run until the keyring holds a
-credential, so make the keyring and fill it before the first message.
-
-The keyring is filled through an agent that may use its tools: give it
-to one, such as a Citizen. A Codex agent may use them only where its
-template says `"keyring_manager": true`. Make the keyring, and give it
-to that agent:
-
-```bash
-diverge run tools templates create '{
-  "image": {"digest": "sha256:c853d78bde29999a9d4f83d37f34ab70fea491ae736be82b1fdc0bfcfc945d8b",
-            "references": [{"registry": "registry.diverge.network", "name": "ronald/codex-unofficial-keyring"}]},
-  "extra_memory": 0,
-  "extra_disk": 0,
-  "arguments": {"codex_agent_digest": "sha256:<this image's digest>"}
-}'
-# {"created":"<keyring template id>"}
-diverge run agents edit '{"agent":{"name":"<that agent>"},"patch":[{"op":"add","path":"/tools/<keyring template id>","value":{}}]}'
-```
-
-Then have that agent put in an access token, or the API key, or both:
-send it the credential and ask it to call
-`codex-unofficial-keyring_add_codex_access_token` or
-`codex-unofficial-keyring_set_codex_api_key` with it.
-
-```bash
-diverge run agents message '{"agent":{"name":"<that agent>"},"type":"chat","watch":true,
-  "content":[{"type":"text","text":"Call codex-unofficial-keyring_add_codex_access_token with codex_access_token set to <the credential>."}]}'
-```
-
-
-- **Copy the keyring's template as it is**, with the same digest of
-  this image you gave the agent. The agent finds its keyring by that
-  template: one that differs is another keyring, which no agent signs
-  in from.
-- **This is done once.** Every later agent of this image shares the
-  same keyring, and needs no step 2.
-- **The credential is then in that agent's messages and its log**, and
-  in your shell's history.
-
-The keyring's other tools, which list and delete what it holds, are on
-its own page.
-
-### 3. Give it more tools
-
-The agent is served every tool its record lists. Add one with the
-tool's template id:
-
-```bash
-diverge run agents edit '{"agent":{"name":"<name>"},"patch":[{"op":"add","path":"/tools/<tool template id>","value":{}}]}'
-```
+- **`authorizer`** must let the agent use its keyring, and decides what
+  else the model can do on your civilization: read
+  [What it is allowed to do](#what-it-is-allowed-to-do) before you
+  choose it.
+- **`tools`**: the tool templates the model is to have. More are
+  attached to the agent later. It does not need the keyring there.
 
 ## Using it
 
-```bash
-diverge run agents message '{"agent":{"name":"<name>"},"type":"chat","watch":true,
-  "content":[{"type":"text","text":"hello"}]}'
-```
+Send it a chat message.
 
 - **One agent is one conversation.** Each message continues it.
 - **It takes text, images and audio.** Images may be PNG, JPEG, GIF or
@@ -311,11 +295,29 @@ the last one left to try, the run has failed.
 
 ## What it is allowed to do
 
-It asks to use the API of the tools it has, which is how it signs in
-from its keyring. It asks the civilization for nothing else.
+What its template's `authorizer` allows. It makes one request, and
+gives a justification with it:
 
-With `keyring_manager: true` the agent can also set the API key, and
-list, add and delete tokens. It is never shown a credential.
+| request | what for |
+|---|---|
+| `tools/api`, of the keyring it names | to get the credentials to sign in with, at the start of every run, and to report how the run on each ended |
+
+**The model can make requests too.** It runs commands in the agent's
+container with nothing held back, and a command can ask your
+civilization for whatever the `authorizer` allows:
+
+- **An authorizer tool** of yours that allows `tools/api` on the
+  keyring, and no more, is the safe choice.
+- **`"admin"`** lets the model do anything on your civilization.
+- **`"none"`** keeps the agent from signing in, so it cannot run.
+
+Whichever you choose, a command of the model's can ask the keyring for
+the credentials themselves, as the agent does. Use credentials you
+would trust the model with.
+
+**To let the agent manage its credentials**, give it the keyring as a
+tool: attach it, or list it in `tools`. It can then set the API key,
+and list, add and delete tokens.
 
 ## What it keeps
 
@@ -328,15 +330,18 @@ The conversation, for as long as the agent exists.
 - **After a switch of credential in the middle of a run, the agent
   goes on from the conversation as it stands.** It may repeat the step
   it was on.
-- **A new release of this image is a new keyring.** Agents made from
-  another digest of this image do not share this one's credentials:
-  do step 2 again for them.
+- **A new release of this image needs a new keyring.** A keyring serves
+  the agents of one digest of this image: make another for the new
+  digest, and put the credentials in it.
 
 ## If it does not run
 
 | what you see | why | what to do |
 |---|---|---|
-| The run fails with "the keyring holds no credential to try for this model" | Nothing was added, or it was added to a keyring made from another template | Step 2 again, exactly as written. `diverge run agents get '{"agent":{"name":"<name>"}}'` shows, under `dependencies`, the id of the keyring template you made, when it is right |
+| The run fails with "the agent is not authorized to use its keyring" | Its `authorizer` refused, and what it said follows | Have the authorizer allow `tools/api` on the keyring |
+| The run fails with "the civilization has no keyring made from the template" | No agent has ever had the keyring `keyring` names | Attach the keyring to an agent, and fill it |
+| The run fails with "an agent of another image than the one this keyring is for" | The keyring's `codex_agent_digest` is another image's | Make a keyring with this image's digest |
+| The run fails with "the keyring holds no credential to try for this model" | Nothing was added to it | Put a credential in the keyring |
 | The same, with credentials in the keyring | Every token is out of usage for the model, and there is no API key | Wait for a token's usage to reset, or add another |
 | Every run ends with an `authorization` notification | The token or the key was revoked or has expired | Add a new one to the keyring |
 | The agent does not start, and the error names an argument | An argument is missing, or is one the agent does not take | Give all eight arguments, and no other |

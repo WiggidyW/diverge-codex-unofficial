@@ -18,7 +18,8 @@
 //! 5. **No command the model runs is shown a credential**: every
 //!    variable that can carry one is excluded from their environment.
 //! 6. **Exactly one MCP server, the proxy's**, and a thread that
-//!    cannot reach it does not start.
+//!    cannot reach it does not start. A tool call takes as long as it
+//!    takes: see [`TOOL_TIMEOUT`].
 //! 7. **The provider is OpenAI's own**, which Codex selects by itself.
 //!
 //! Written before every run: the agent never changes, but the file is
@@ -94,13 +95,20 @@ struct ShellEnvironmentPolicy {
 struct McpServer {
     url: String,
     required: bool,
+    tool_timeout_sec: f64,
 }
+
+/// The longest a tool call may take, seconds: some thirty years, which
+/// is no limit. Codex has no way to say none: left out, it is 300
+/// seconds (`codex-mcp/src/rmcp_client.rs:124`), and `0` ends every
+/// call at once.
+const TOOL_TIMEOUT: f64 = 1_000_000_000.0;
 
 /// The file's contents for the agent.
 pub fn render(agent: &Agent) -> Result<String, toml::ser::Error> {
     let mut mcp_servers = BTreeMap::new();
     // Rule 6.
-    mcp_servers.insert(DIVERGE, McpServer { url: diverge_sdk::container_proxy::inside::mcp_url(), required: true });
+    mcp_servers.insert(DIVERGE, McpServer { url: diverge_sdk::container_proxy::inside::mcp_url(), required: true, tool_timeout_sec: TOOL_TIMEOUT });
     toml::to_string(&Config {
         // Rule 1.
         model: &agent.model,
@@ -136,4 +144,21 @@ pub async fn write(agent: &Agent) -> io::Result<()> {
     let contents = render(agent).map_err(io::Error::other)?;
     tokio::fs::create_dir_all(CODEX_HOME).await?;
     tokio::fs::write(CONFIG_FILE, contents).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_one_mcp_server_is_the_proxys_and_its_calls_have_no_limit() {
+        let rendered = render(&crate::agent::example(&"a1".repeat(32))).expect("TOML");
+        let config: toml::Table = rendered.parse().expect("TOML");
+        let servers = config["mcp_servers"].as_table().expect("a table");
+        assert_eq!(servers.len(), 1);
+        assert_eq!(servers[DIVERGE]["url"].as_str(), Some(diverge_sdk::container_proxy::inside::mcp_url().as_str()));
+        assert_eq!(servers[DIVERGE]["tool_timeout_sec"].as_float(), Some(1e9));
+        // The keyring is the harness's, and none of Codex's.
+        assert!(!rendered.contains("keyring"));
+    }
 }

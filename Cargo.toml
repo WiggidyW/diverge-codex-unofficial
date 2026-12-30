@@ -1,6 +1,6 @@
 # The two halves of the unofficial Codex agent: the agent image, the
-# harness that runs Codex, and its keyring, the dependency tool that holds the
-# credentials Codex signs in with.
+# harness that runs Codex, and its keyring, the tool that holds the credentials
+# Codex signs in with.
 [workspace]
 resolver = "3"
 members = ["codex-unofficial-agent", "codex-unofficial-keyring"]
@@ -13,4 +13,4 @@ repository = "https://github.com/WiggidyW/diverge-codex-unofficial"
 
 [workspace.dependencies]
 # The Diverge SDK, from crates.io.
-diverge-sdk = { version = "1.1.2" }
+diverge-sdk = { version = "1.1.3" }

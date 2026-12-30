@@ -7,10 +7,10 @@
 //! delete the tokens, and two list the runs made on a credential. No
 //! tool returns a credential.
 //!
-//! It takes one argument: the image digest of the Codex agent. Every
-//! request it receives carries the caller the civilization attested, and an
-//! agent of that image is served the tools only where its template
-//! says it may manage the credentials. See [`caller`].
+//! It takes one argument: the image digest of the Codex agent. Its
+//! tools are for whoever has it; its API is for the agents of that
+//! image alone, by the caller the civilization attests on each request.
+//! It asks nothing of the civilization.
 //!
 //! The program is an HTTP server on the container's loopback, at the
 //! port [`diverge_sdk::container_proxy::inside::port()`] names, and
@@ -23,13 +23,11 @@
 //! # Nothing of the proxy's is counted on at the start
 //!
 //! The host injects the proxy at runtime, and it may not be up when
-//! the program starts. So the civilization and the database are each
-//! reached when a call first needs them, and kept.
+//! the program starts. So the database is reached when a call first
+//! needs it, and kept.
 
 mod api;
 mod arguments;
-mod caller;
-mod civilization;
 mod failure;
 mod register;
 mod server;
@@ -86,12 +84,12 @@ fn schema() {
 
 /// The server, for the container's life, bound on the loopback: the
 /// proxy is the only thing that dials it, and it is beside it. Every
-/// MCP session the proxy opens shares one [`Server`], so the civilization
-/// connection and the database pool are each made once.
+/// MCP session the proxy opens shares one [`Server`], so the database
+/// pool is made once.
 async fn serve() {
     let server = Server::default();
-    // The API's routes share the tools' state: one civilization connection
-    // and one database pool for the container.
+    // The API's routes share the tools' state: one database pool
+    // for the container.
     let state = server.state();
     // No session ends for being idle, and none for being slow to
     // begin. rmcp's defaults end a session after five minutes in
@@ -112,4 +110,22 @@ async fn serve() {
         .nest_service("/mcp", mcp);
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", diverge_sdk::container_proxy::inside::port())).await.expect("the port could not be bound");
     axum::serve(listener, app).await.expect("the server stopped unexpectedly");
+}
+
+#[cfg(test)]
+mod tests {
+    use diverge_sdk::shared::containers::info::Document;
+
+    use super::*;
+
+    /// The image's `.diverge/DIVERGE.md` is one Diverge accepts, and
+    /// its `schema` is what `--schema` prints.
+    #[test]
+    fn the_document_agrees_with_the_program() {
+        let document = Document::parse(include_str!("../.diverge/DIVERGE.md"), false).expect("the document is valid");
+        let document = serde_json::to_value(&document).expect("the document is JSON");
+        assert_eq!(document["type"], "tool");
+        assert_eq!(document["name"], "codex-unofficial-keyring");
+        assert_eq!(document["schema"], serde_json::to_value(schemars::schema_for!(Arguments)).expect("the schema is JSON"));
+    }
 }

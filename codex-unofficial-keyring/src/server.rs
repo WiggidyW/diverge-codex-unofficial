@@ -1,31 +1,27 @@
-//! The MCP server: the keyring's state, and its tools, served by
-//! caller.
+//! The MCP server: the keyring's state, and its tools.
 
 use std::sync::Arc;
 
+use diverge_sdk::container_proxy::inside::Client;
 use rmcp::model::{CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, Implementation, ListToolsResult, PaginatedRequestParams, ServerCapabilities, ServerConfig, Tool};
 use rmcp::service::RequestContext;
 use rmcp::{ErrorData, RoleServer, ServerHandler};
 use schemars::JsonSchema;
 use serde_json::Value;
 
-use crate::caller::{Permitted, served};
-use crate::civilization::Civilization;
 use crate::failure::Failure;
 use crate::store::Store;
 use crate::tools;
 
-/// What every MCP session shares: the civilization connection and the
-/// database pool, each made on first use, and what each Codex agent
-/// template has been found to say.
+/// What every MCP session shares: the proxy, and the database pool,
+/// made on first use.
 #[derive(Default)]
 pub struct State {
-    /// The civilization, and the proxy it is reached through.
-    pub civilization: Civilization,
+    /// The proxy, from the inside: what the database is reached
+    /// through.
+    pub client: Client,
     /// The credentials.
     pub store: Store,
-    /// Which Codex agent templates may manage them.
-    pub permitted: Permitted,
 }
 
 /// The server one MCP session is served by: every session the proxy
@@ -100,28 +96,22 @@ impl ServerHandler for Server {
             .with_instructions(INSTRUCTIONS)
     }
 
-    /// The keyring's tools where the caller is served them, and none
-    /// where it is not: see [`served`].
-    async fn list_tools(&self, request: Option<PaginatedRequestParams>, context: RequestContext<RoleServer>) -> Result<ListToolsResult, ErrorData> {
-        let own = request.as_ref().and_then(|request| request.meta.as_ref());
-        let tools = if served(&self.state.civilization, &self.state.permitted, &context, own).await { all() } else { Vec::new() };
-        Ok(ListToolsResult::with_all_items(tools))
+    /// The keyring's tools, for whoever has the keyring.
+    async fn list_tools(&self, _: Option<PaginatedRequestParams>, _: RequestContext<RoleServer>) -> Result<ListToolsResult, ErrorData> {
+        Ok(ListToolsResult::with_all_items(all()))
     }
 
     /// One of the keyring's tools, by name. The rules:
     ///
-    /// 1. **A caller that is not served the tools has none to call.**
-    ///    What is not listed to it cannot be called by it: a name is
-    ///    then a protocol error, as a name the keyring has nowhere is.
+    /// 1. **A name the keyring does not have** is a protocol error.
     /// 2. **The call runs on a task of its own**, and is waited for,
     ///    so a request dropped part way does not leave a write half
     ///    made.
     /// 3. **The call's own failure is its error result**, for the
     ///    caller to read. It never carries a credential.
-    async fn call_tool(&self, request: CallToolRequestParams, context: RequestContext<RoleServer>) -> Result<CallToolResponse, ErrorData> {
+    async fn call_tool(&self, request: CallToolRequestParams, _: RequestContext<RoleServer>) -> Result<CallToolResponse, ErrorData> {
         // Rule 1.
-        let listed = served(&self.state.civilization, &self.state.permitted, &context, request.meta.as_ref()).await;
-        if !listed || !all().iter().any(|tool| tool.name == request.name) {
+        if !all().iter().any(|tool| tool.name == request.name) {
             return Err(ErrorData::invalid_params(format!("the keyring has no tool named {}", request.name), None));
         }
         // Rule 2.

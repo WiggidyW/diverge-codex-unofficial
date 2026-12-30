@@ -7,13 +7,9 @@ use serde::{Deserialize, Serialize};
 //
 // The tool holds the credentials Codex signs in with: one OpenAI API
 // key, and any number of Codex access tokens. It is one for every
-// agent that has it with the same arguments, and it serves its tools
-// to whoever has it; except that an agent of the Codex agent's own
-// image is served them only where its template says it may be. See
-// [`caller`](crate::caller).
-//
-// A Codex agent declares the tool itself, and gives its own image's
-// digest, which it is told at its registration.
+// agent that has it or names it with the same template. Its tools are
+// for whoever has it, and its API is for the agents of the image named
+// here: see [`api`](crate::api).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Arguments {
