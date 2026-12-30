@@ -126,10 +126,10 @@ async fn post(keyring: &str, path: &str, body: &[u8], justification: &str) -> Re
             return Err(Failed::Unasked(error.to_string()));
         }
     };
-    if way.body(body).await.is_err() || way.end().await.is_err() {
-        // Rule 1.
-        forget().await;
-        return Err(Failed::Ended("the connection to the civilization was lost".to_owned()));
+    // A body that does not go out whole is no failure of its own: a
+    // request refused is over at once, and its answer says so.
+    if way.body(body).await.is_ok() {
+        let _ = way.end().await;
     }
     let status = match answers.next().await {
         Some(Ok(Frame::Head(head))) => head.status,
