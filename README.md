@@ -33,8 +33,8 @@ takes nothing below this line but the table of digests.
 
 | image | where | version | digest |
 |---|---|---|---|
-| the keyring | [`registry.diverge.network/ronald/codex-unofficial-keyring`](https://diverge.network/registry/ronald/codex-unofficial-keyring) | 1.0.5 | `sha256:c853d78bde29999a9d4f83d37f34ab70fea491ae736be82b1fdc0bfcfc945d8b` |
-| the agent | [`registry.diverge.network/ronald/codex-unofficial-agent`](https://diverge.network/registry/ronald/codex-unofficial-agent) | 1.0.5 | `sha256:526dd2a06bea0986c6a049719326b437a2cfc3577e064d39a75a134dbbbe7729` |
+| the keyring | [`registry.diverge.network/ronald/codex-unofficial-keyring`](https://diverge.network/registry/ronald/codex-unofficial-keyring) | 1.0.6 | `sha256:2f188aa1ae0c8be4acac694b960bca11d0fac78b4de3b3b8ce47d5abe9baf0a7` |
+| the agent | [`registry.diverge.network/ronald/codex-unofficial-agent`](https://diverge.network/registry/ronald/codex-unofficial-agent) | 1.0.6 | `sha256:fc519e122db382f5cb5deb8d31419cb2880eddf1ae3d4ece7ec42f551e83f331` |
 
 Each is built for `linux/amd64` and `linux/arm64`. Each image's
 document states its arguments in full, with their schema:
