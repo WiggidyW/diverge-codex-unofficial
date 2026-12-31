@@ -190,11 +190,12 @@ A way for Codex to sign in, one or both of:
 
 The agent signs in from a keyring: a tool of
 [`codex-unofficial-keyring`](https://diverge.network/registry/ronald/codex-unofficial-keyring).
-Make a tool template:
+Make a tool template. This is version 1.0.6 of the keyring, released with
+this agent:
 
 ```json
 {
-  "image": {"digest": "sha256:<the keyring image's digest>",
+  "image": {"digest": "sha256:2f188aa1ae0c8be4acac694b960bca11d0fac78b4de3b3b8ce47d5abe9baf0a7",
             "references": [{"registry": "registry.diverge.network", "name": "ronald/codex-unofficial-keyring"}]},
   "extra_memory": 0,
   "extra_disk": 0,
